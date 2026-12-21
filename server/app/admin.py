@@ -1,27 +1,24 @@
-"""Веб-панель управления настройками сервера (.env) и проверки голоса."""
+"""Бэкенд веб-панели управления: настройки .env, системный промпт, дашборд колонки и устройства."""
+import asyncio
+import json
 import os
 import re
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from . import config
+from . import agent, config
 
 router = APIRouter()
-ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+BASE_DIR = Path(__file__).resolve().parent
+ENV_PATH = BASE_DIR.parent / ".env"
+HTML_PATH = BASE_DIR / "static" / "admin.html"
 
 EDITABLE_KEYS = [
-    "LLM_BASE_URL",
-    "LLM_MODEL",
-    "REASONING_EFFORT",
-    "MAX_OUTPUT_TOKENS",
-    "FISH_MODEL",
-    "FISH_VOICE",
-    "FISH_LATENCY",
-    "FISH_ENABLED",
-    "DEFAULT_CITY",
-    "PORTRAIT_OWNER_NAME",
-    "PORTRAIT_OWNER_DEPTH",
-    "PORTRAIT_GUESTS_DEPTH",
+    "LLM_BASE_URL", "LLM_MODEL", "REASONING_EFFORT", "MAX_OUTPUT_TOKENS",
+    "FISH_MODEL", "FISH_VOICE", "FISH_LATENCY", "FISH_ENABLED",
+    "DEFAULT_CITY", "SYSTEM_PROMPT_EXTRA",
+    "PORTRAIT_OWNER_NAME", "PORTRAIT_OWNER_DEPTH", "PORTRAIT_GUESTS_DEPTH",
+    "BRIDGE_SSH_HOST", "BRIDGE_SSH_PORT", "BRIDGE_SSH_USER", "BRIDGE_SSH_KEY",
 ]
 
 
@@ -32,45 +29,56 @@ def _check_auth(request: Request):
         raise HTTPException(status_code=401, detail="Неверный ключ доступа")
 
 
+def _quote_val(val: str) -> str:
+    val = str(val).replace("\r", " ").replace("\n", " ").strip()
+    if any(ch in val for ch in (" ", "#", '"', "'")):
+        escaped = val.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    return val
+
+
 def _read_env_values() -> dict:
-    data = {}
+    data = {
+        "BRIDGE_SSH_HOST": os.getenv("BRIDGE_SSH_HOST", "192.168.88.30"),
+        "BRIDGE_SSH_PORT": os.getenv("BRIDGE_SSH_PORT", "2222"),
+        "BRIDGE_SSH_USER": os.getenv("BRIDGE_SSH_USER", "root"),
+        "BRIDGE_SSH_KEY": os.getenv("BRIDGE_SSH_KEY", "/root/.ssh/yandex_station_lite"),
+    }
     if ENV_PATH.exists():
         for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
             s = line.strip()
             if not s or s.startswith("#") or "=" not in s:
                 continue
             k, v = s.split("=", 1)
-            k = k.strip()
-            # убираем inline-комментарий, если есть
-            if " #" in v:
-                v = v.split(" #", 1)[0]
-            v = v.strip().strip('"').strip("'")
+            k, v_str = k.strip(), v.strip()
+            if v_str.startswith('"') and '"' in v_str[1:]:
+                v_clean = v_str[1:v_str.find('"', 1)].replace('\\"', '"')
+            elif v_str.startswith("'") and "'" in v_str[1:]:
+                v_clean = v_str[1:v_str.find("'", 1)]
+            else:
+                if v_str.startswith("#"):
+                    v_clean = ""
+                else:
+                    v_clean = v_str.split(" #", 1)[0].strip() if " #" in v_str else v_str
             if k in EDITABLE_KEYS:
-                data[k] = v
+                data[k] = v_clean
     return data
 
 
-def _quote_val(val: str) -> str:
-    if " " in val or "#" in val:
-        return f'"{val}"'
-    return val
-
-
 def _write_env_values(updates: dict):
-    for k, v in updates.items():
-        if k not in EDITABLE_KEYS:
-            continue
-        val = str(v).strip()
-        if k == "MAX_OUTPUT_TOKENS":
-            if not val.isdigit() or not (64 <= int(val) <= 32768):
-                raise HTTPException(status_code=400, detail="MAX_OUTPUT_TOKENS должен быть целым числом от 64 до 32768")
-        if k in ("PORTRAIT_OWNER_DEPTH", "PORTRAIT_GUESTS_DEPTH"):
-            if val.lower() not in ("full", "light", "off"):
-                raise HTTPException(status_code=400, detail=f"{k} должен быть одним из: full, light, off")
+    if "MAX_OUTPUT_TOKENS" in updates and str(updates["MAX_OUTPUT_TOKENS"]).strip():
+        raw_tok = str(updates["MAX_OUTPUT_TOKENS"]).strip()
+        if not raw_tok.isdigit() or not (64 <= int(raw_tok) <= 32768):
+            raise HTTPException(status_code=400, detail="MAX_OUTPUT_TOKENS должен быть от 64 до 32768")
+
+    for depth_key in ("PORTRAIT_OWNER_DEPTH", "PORTRAIT_GUESTS_DEPTH"):
+        if depth_key in updates:
+            val_d = str(updates[depth_key]).strip().lower()
+            if val_d not in ("full", "light", "off"):
+                raise HTTPException(status_code=400, detail=f"{depth_key}: допустимы full, light или off")
 
     lines = ENV_PATH.read_text(encoding="utf-8").splitlines() if ENV_PATH.exists() else []
-    updated_keys = set()
-    new_lines = []
+    updated_keys, new_lines = set(), []
 
     for line in lines:
         s = line.strip()
@@ -79,23 +87,19 @@ def _write_env_values(updates: dict):
             key_clean = k.strip()
             if key_clean in updates and key_clean in EDITABLE_KEYS:
                 comment = ""
-                if "#" in rest:
-                    idx = rest.index("#")
-                    comment = "  " + rest[idx:]
-                val = _quote_val(str(updates[key_clean]).replace("\n", " ").strip())
-                new_lines.append(f"{key_clean}={val}{comment}")
+                if "#" in rest and not rest.strip().startswith('"'):
+                    comment = "  " + rest[rest.index("#"):]
+                new_lines.append(f"{key_clean}={_quote_val(updates[key_clean])}{comment}")
                 updated_keys.add(key_clean)
                 continue
         new_lines.append(line)
 
     for k, v in updates.items():
         if k in EDITABLE_KEYS and k not in updated_keys:
-            val = _quote_val(str(v).replace("\n", " ").strip())
-            new_lines.append(f"{k}={val}")
+            new_lines.append(f"{k}={_quote_val(v)}")
 
     ENV_PATH.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
 
-    # Применяем изменения в памяти текущего процесса без перезапуска
     for k, v in updates.items():
         if k not in EDITABLE_KEYS:
             continue
@@ -119,6 +123,8 @@ def _write_env_values(updates: dict):
             config.FISH_ENABLED = val != "0"
         elif k == "DEFAULT_CITY":
             config.DEFAULT_CITY = val
+        elif k == "SYSTEM_PROMPT_EXTRA":
+            config.SYSTEM_PROMPT_EXTRA = val
         elif k == "PORTRAIT_OWNER_NAME":
             config.PORTRAIT_OWNER_NAME = val
         elif k == "PORTRAIT_OWNER_DEPTH":
@@ -127,199 +133,144 @@ def _write_env_values(updates: dict):
             config.PORTRAIT_GUESTS_DEPTH = val.lower()
 
 
+async def _run_speaker_ssh(remote_cmd: str, stdin_bytes: bytes | None = None) -> tuple[int, str, str]:
+    env = _read_env_values()
+    host = env.get("BRIDGE_SSH_HOST", "").strip()
+    port = env.get("BRIDGE_SSH_PORT", "2222").strip() or "2222"
+    user = env.get("BRIDGE_SSH_USER", "root").strip() or "root"
+    key = env.get("BRIDGE_SSH_KEY", "").strip()
+
+    if not host or not key:
+        return 255, "", "Не заданы BRIDGE_SSH_HOST или BRIDGE_SSH_KEY"
+    key_path = Path(key)
+    if not key_path.exists():
+        return 255, "", f"Файл ключа не найден: {key}"
+
+    cmd = [
+        "ssh", "-i", str(key_path),
+        "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=4",
+        "-p", str(port), f"{user}@{host}", remote_cmd,
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdin=asyncio.subprocess.PIPE if stdin_bytes is not None else None,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await asyncio.wait_for(proc.communicate(input=stdin_bytes), timeout=8.0)
+    return proc.returncode or 0, stdout.decode("utf-8", errors="replace"), stderr.decode("utf-8", errors="replace")
+
+
 @router.get("/admin/api/settings")
 async def get_settings(request: Request):
     _check_auth(request)
-    return JSONResponse({"settings": _read_env_values()})
+    return JSONResponse({"settings": _read_env_values(), "base_prompt": agent.SYSTEM_PROMPT.strip()})
 
 
 @router.post("/admin/api/settings")
 async def save_settings(request: Request):
     _check_auth(request)
     body = await request.json()
-    updates = body.get("settings") or {}
-    _write_env_values(updates)
+    _write_env_values(body.get("settings") or {})
     return JSONResponse({"status": "ok", "settings": _read_env_values()})
 
 
-ADMIN_HTML = """<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Алёша — Панель управления</title>
-<style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 20px; }
-  .wrap { max-width: 720px; margin: 0 auto; }
-  h1 { font-size: 22px; margin-bottom: 6px; color: #38bdf8; }
-  .sub { color: #94a3b8; font-size: 14px; margin-bottom: 24px; }
-  .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 18px; margin-bottom: 18px; }
-  .card h2 { font-size: 16px; margin: 0 0 14px 0; color: #f8fafc; border-bottom: 1px solid #334155; padding-bottom: 8px; }
-  .row { margin-bottom: 12px; }
-  label { display: block; font-size: 13px; color: #cbd5e1; margin-bottom: 4px; }
-  input, select { width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid #475569; color: #f8fafc; padding: 9px 12px; border-radius: 8px; font-size: 14px; }
-  input:focus, select:focus { outline: none; border-color: #38bdf8; }
-  .btn { background: #0284c7; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
-  .btn:hover { background: #0369a1; }
-  .btn-sec { background: #334155; margin-left: 8px; }
-  .btn-sec:hover { background: #475569; }
-  .status { margin-top: 12px; font-size: 14px; min-height: 20px; }
-  .ok { color: #4ade80; }
-  .err { color: #f87171; }
-  .flex { display: flex; gap: 8px; align-items: center; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <h1>🎙️ Алёша — Панель управления</h1>
-  <div class="sub">Настройка нейросети (LLM), голоса Fish Audio и памяти ассистента</div>
+@router.get("/admin/api/speaker")
+async def get_speaker_info(request: Request):
+    _check_auth(request)
+    env = _read_env_values()
+    probe = (
+        "echo '---MEM---'; free -m | awk '/Mem:/ {print $2\" \"$3\" \"$4}'; "
+        "echo '---DISK---'; df -h /bkupgrade | awk 'NR==2 {print $2\" \"$3\" \"$4\" \"$5}'; "
+        "echo '---UPTIME---'; uptime; "
+        "echo '---BRIDGE---'; sh /data/opt/quasar-bridge/app/control.sh status 2>&1; "
+        "echo '---CFG---'; cat /data/opt/quasar-bridge/config.json"
+    )
+    try:
+        rc, out, err = await _run_speaker_ssh(probe)
+    except Exception as e:
+        return JSONResponse({"online": False, "host": env.get("BRIDGE_SSH_HOST"), "error": str(e)})
 
-  <div class="card" id="authCard">
-    <h2>Авторизация</h2>
-    <div class="row">
-      <label>Ключ доступа (CLIENT_KEY из .env)</label>
-      <div class="flex">
-        <input type="password" id="apiKey" placeholder="Введите ваш ключ...">
-        <button class="btn" onclick="login()">Войти</button>
-      </div>
-    </div>
-    <div class="status" id="authStatus"></div>
-  </div>
+    if rc != 0 and "---CFG---" not in out:
+        return JSONResponse({"online": False, "host": env.get("BRIDGE_SSH_HOST"), "error": err.strip() or "Нет связи"})
 
-  <div id="mainPanel" style="display:none;">
-    <div class="card">
-      <h2>🧠 Мозг (OpenAI-совместимый LLM)</h2>
-      <div class="row"><label>Base URL (LLM_BASE_URL)</label><input id="LLM_BASE_URL"></div>
-      <div class="row"><label>Модель (LLM_MODEL)</label><input id="LLM_MODEL"></div>
-      <div class="row"><label>Макс. токенов ответа (MAX_OUTPUT_TOKENS)</label><input type="number" id="MAX_OUTPUT_TOKENS"></div>
-      <div class="row"><label>Reasoning Effort (пусто = выкл)</label><input id="REASONING_EFFORT"></div>
-    </div>
+    sec, cur = {}, None
+    for line in out.splitlines():
+        if line.startswith("---") and line.endswith("---"):
+            cur = line.strip("-")
+            sec[cur] = []
+        elif cur:
+            sec[cur].append(line)
 
-    <div class="card">
-      <h2>🗣️ Второй голос (Fish Audio TTS)</h2>
-      <div class="row">
-        <label>Озвучка вторым голосом (FISH_ENABLED)</label>
-        <select id="FISH_ENABLED">
-          <option value="1">Включена (говорит Fish Audio)</option>
-          <option value="0">Выключена (отвечает родная Алиса)</option>
-        </select>
-      </div>
-      <div class="row"><label>ID голоса из библиотеки Fish (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Оставьте пустым для голоса по умолчанию"></div>
-      <div class="row">
-        <label>Модель синтеза (FISH_MODEL)</label>
-        <select id="FISH_MODEL">
-          <option value="s2.1-pro-free">s2.1-pro-free (Бесплатная и быстрая)</option>
-          <option value="s3-pro">s3-pro (Платная, максимальное качество)</option>
-        </select>
-      </div>
-      <div class="row">
-        <label>Проверка голоса прямо в браузере</label>
-        <div class="flex">
-          <input id="testText" value="Привет! Я Алёша, твой второй голосовой помощник.">
-          <button class="btn btn-sec" onclick="testVoice()">▶ Прослушать</button>
-        </div>
-        <audio id="player" controls style="width:100%; margin-top:10px; display:none;"></audio>
-      </div>
-    </div>
+    mem_p = (" ".join(sec.get("MEM", []))).split()
+    mem_str = f"{mem_p[1]} / {mem_p[0]} МБ (свободно {mem_p[2]} МБ)" if len(mem_p) >= 3 else "н/д"
+    disk_p = (" ".join(sec.get("DISK", []))).split()
+    disk_str = f"{disk_p[1]} / {disk_p[0]} ({disk_p[3]})" if len(disk_p) >= 4 else "н/д"
+    up_raw = " ".join(sec.get("UPTIME", [])).strip()
+    up_m = re.search(r"up\s+([^,]+)", up_raw)
+    devices = []
+    try:
+        cfg_json = json.loads("\n".join(sec.get("CFG", [])))
+        for rule in cfg_json.get("routing", {}).get("rules", []):
+            if rule.get("name") == "home_devices":
+                groups = rule.get("match", {}).get("contains_all_groups")
+                if groups and isinstance(groups[0], list):
+                    devices = groups[0]
+                break
+    except Exception:
+        pass
 
-    <div class="card">
-      <h2>🧩 Память и контекст</h2>
-      <div class="row"><label>Город по умолчанию (DEFAULT_CITY)</label><input id="DEFAULT_CITY" placeholder="Например: Тбилиси"></div>
-      <div class="row"><label>Имя хозяина колонки (PORTRAIT_OWNER_NAME)</label><input id="PORTRAIT_OWNER_NAME" placeholder="Например: Виктор"></div>
-      <div class="row">
-        <label>Глубина памяти о хозяине (PORTRAIT_OWNER_DEPTH)</label>
-        <select id="PORTRAIT_OWNER_DEPTH">
-          <option value="full">full (Подробно)</option>
-          <option value="light">light (Поверхностно)</option>
-          <option value="off">off (Не запоминать)</option>
-        </select>
-      </div>
-      <div class="row">
-        <label>Глубина памяти о гостях (PORTRAIT_GUESTS_DEPTH)</label>
-        <select id="PORTRAIT_GUESTS_DEPTH">
-          <option value="full">full (Подробно)</option>
-          <option value="light">light (Поверхностно)</option>
-          <option value="off">off (Не запоминать)</option>
-        </select>
-      </div>
-    </div>
+    return JSONResponse({
+        "online": True, "host": env.get("BRIDGE_SSH_HOST"),
+        "mem": mem_str, "disk": disk_str,
+        "uptime": up_m.group(1) if up_m else up_raw,
+        "bridge_status": " ".join(sec.get("BRIDGE", [])).strip(),
+        "devices": devices,
+    })
 
-    <button class="btn" onclick="saveSettings()">💾 Сохранить и применить</button>
-    <div class="status" id="saveStatus"></div>
-  </div>
-</div>
 
-<script>
-const KEYS = ["LLM_BASE_URL","LLM_MODEL","REASONING_EFFORT","MAX_OUTPUT_TOKENS","FISH_MODEL","FISH_VOICE","FISH_ENABLED","DEFAULT_CITY","PORTRAIT_OWNER_NAME","PORTRAIT_OWNER_DEPTH","PORTRAIT_GUESTS_DEPTH"];
+@router.post("/admin/api/speaker/devices")
+async def save_speaker_devices(request: Request):
+    _check_auth(request)
+    body = await request.json()
+    cleaned = []
+    for item in (body.get("devices") or []):
+        w = str(item).strip().lower()
+        if w and w not in cleaned:
+            cleaned.append(w)
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Список устройств пуст")
 
-function getKey() { return localStorage.getItem("alyosha_key") || ""; }
+    rc, out, err = await _run_speaker_ssh("cat /data/opt/quasar-bridge/config.json")
+    if rc != 0:
+        raise HTTPException(status_code=502, detail=f"Ошибка чтения: {err}")
 
-async function login() {
-  const k = document.getElementById("apiKey").value.trim();
-  if (!k) return;
-  localStorage.setItem("alyosha_key", k);
-  await loadSettings();
-}
+    try:
+        cfg_json = json.loads(out)
+        updated = False
+        for rule in cfg_json.get("routing", {}).get("rules", []):
+            if rule.get("name") == "home_devices":
+                groups = rule.get("match", {}).get("contains_all_groups")
+                if groups and isinstance(groups[0], list):
+                    groups[0] = cleaned
+                    updated = True
+                break
+        if not updated:
+            raise ValueError("Правило home_devices не найдено")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
-async function loadSettings() {
-  const k = getKey();
-  if (!k) return;
-  document.getElementById("apiKey").value = k;
-  const res = await fetch("/admin/api/settings", { headers: { "Authorization": "Bearer " + k } });
-  if (!res.ok) {
-    document.getElementById("authStatus").innerHTML = '<span class="err">Неверный ключ доступа</span>';
-    return;
-  }
-  const data = await res.json();
-  const s = data.settings || {};
-  KEYS.forEach(id => {
-    const el = document.getElementById(id);
-if (el && s[id] !== undefined) el.value = s[id];
-});
-document.getElementById("authCard").style.display = "none";
-document.getElementById("mainPanel").style.display = "block";
-}
-async function saveSettings() {
-const st = document.getElementById("saveStatus");
-st.textContent = "Сохраняю...";
-const payload = {};
-KEYS.forEach(id => {
-const el = document.getElementById(id);
-if (el) payload[id] = el.value;
-});
-const res = await fetch("/admin/api/settings", {
-method: "POST",
-headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
-body: JSON.stringify({ settings: payload })
-});
-if (res.ok) {
-st.innerHTML = '✓ Настройки сохранены и применены мгновенно!';
-} else {
-st.innerHTML = 'Ошибка сохранения';
-}
-}
-async function testVoice() {
-const txt = document.getElementById("testText").value.trim();
-const voice = document.getElementById("FISH_VOICE").value.trim();
-const model = document.getElementById("FISH_MODEL").value;
-if (!txt) return;
-const res = await fetch("/tts", {
-method: "POST",
-headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
-body: JSON.stringify({ text: txt, voice: voice, model: model })
-});
-if (!res.ok) { alert("Ошибка синтеза голоса"); return; }
-const blob = await res.blob();
-const player = document.getElementById("player");
-player.src = URL.createObjectURL(blob);
-player.style.display = "block";
-player.play();
-}
-loadSettings();
-</script>
-</body>
-</html>
-"""
+    payload = (json.dumps(cfg_json, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+    rc2, out2, err2 = await _run_speaker_ssh(
+        "cat > /data/opt/quasar-bridge/config.json.tmp && mv /data/opt/quasar-bridge/config.json.tmp /data/opt/quasar-bridge/config.json && sh /data/opt/quasar-bridge/app/control.sh restart",
+        stdin_bytes=payload,
+    )
+    if rc2 != 0:
+        raise HTTPException(status_code=502, detail=f"Ошибка записи: {err2 or out2}")
+    return JSONResponse({"status": "ok", "devices": cleaned})
+
+
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_page():
-    return HTMLResponse(ADMIN_HTML)
+    if not HTML_PATH.exists():
+        return HTMLResponse("Файл static/admin.html не найден", status_code=500)
+    return HTMLResponse(HTML_PATH.read_text(encoding="utf-8"))

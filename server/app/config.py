@@ -71,7 +71,8 @@ LEISURE_TIMEOUT = float(os.getenv("LEISURE_TIMEOUT", "12"))
 LEISURE_ENABLED = os.getenv("LEISURE_ENABLED", "1") != "0"
 
 # --- поведение агента ---
-DEFAULT_CITY = os.getenv("DEFAULT_CITY", "")  # город по умолчанию, если не указан; пусто = не предполагать
+DEFAULT_CITY = os.getenv("DEFAULT_CITY", "")  #город по умолчанию, если не указан; пусто = не предполагать
+SYSTEM_PROMPT_EXTRA = os.getenv("SYSTEM_PROMPT_EXTRA", "")  # дополнительные инструкции пользователя
 
 # --- память агента (SQLite + FTS5, по клиентам) ---
 MEMORY_ENABLED = os.getenv("MEMORY_ENABLED", "1") != "0"
