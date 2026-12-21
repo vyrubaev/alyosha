@@ -54,6 +54,7 @@ FISH_LATENCY = os.getenv("FISH_LATENCY", "balanced")  # low недоступен
 FISH_LANGUAGE = os.getenv("FISH_LANGUAGE", "ru")  # только для нормализации текста
 FISH_TIMEOUT = float(os.getenv("FISH_TIMEOUT", "30"))
 FISH_ENABLED = os.getenv("FISH_ENABLED", "1") != "0"
+FISH_VOLUME = float(os.getenv("FISH_VOLUME", "4.0"))
 
 # --- тайминги для голоса ---
 SEARCH_TIMEOUT = float(os.getenv("SEARCH_TIMEOUT", "6"))

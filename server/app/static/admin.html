@@ -124,7 +124,7 @@
             <div class="row" style="flex:1;"><label>Озвучка вторым голосом</label><select id="FISH_ENABLED"><option value="1">Включена (Fish Audio)</option><option value="0">Выключена (Алиса)</option></select></div>
             <div class="row" style="flex:1;"><label>Модель синтеза</label><select id="FISH_MODEL"><option value="s2.1-pro-free">s2.1-pro-free (Бесплатная)</option><option value="s3-pro">s3-pro (Платная Pro)</option></select></div>
           </div>
-          <div class="row"><label>ID голоса из библиотеки Fish (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Пусто = голос по умолчанию"></div>
+          <div class="flex"><div class="row" style="flex:2;"><label>ID голоса из библиотеки Fish (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Пусто = голос по умолчанию"></div><div class="row" style="flex:1;"><label>Громкость (дБ, 0..+12)</label><input type="number" step="1" min="-10" max="15" id="FISH_VOLUME" value="4"></div></div>
           <div class="row">
             <label>Проверка голоса в браузере</label>
             <div class="flex">
@@ -166,7 +166,7 @@
 <script>
 const KEYS = [
   "LLM_BASE_URL","LLM_MODEL","REASONING_EFFORT","MAX_OUTPUT_TOKENS",
-  "FISH_MODEL","FISH_VOICE","FISH_ENABLED","DEFAULT_CITY",
+  "FISH_MODEL","FISH_VOICE","FISH_ENABLED","FISH_VOLUME","DEFAULT_CITY",
   "SYSTEM_PROMPT_EXTRA","PORTRAIT_OWNER_NAME","PORTRAIT_OWNER_DEPTH","PORTRAIT_GUESTS_DEPTH",
   "BRIDGE_SSH_HOST","BRIDGE_SSH_PORT","BRIDGE_SSH_USER","BRIDGE_SSH_KEY"
 ];

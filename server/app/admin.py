@@ -15,7 +15,7 @@ HTML_PATH = BASE_DIR / "static" / "admin.html"
 
 EDITABLE_KEYS = [
     "LLM_BASE_URL", "LLM_MODEL", "REASONING_EFFORT", "MAX_OUTPUT_TOKENS",
-    "FISH_MODEL", "FISH_VOICE", "FISH_LATENCY", "FISH_ENABLED",
+    "FISH_MODEL", "FISH_VOICE", "FISH_LATENCY", "FISH_ENABLED", "FISH_VOLUME",
     "DEFAULT_CITY", "SYSTEM_PROMPT_EXTRA",
     "PORTRAIT_OWNER_NAME", "PORTRAIT_OWNER_DEPTH", "PORTRAIT_GUESTS_DEPTH",
     "BRIDGE_SSH_HOST", "BRIDGE_SSH_PORT", "BRIDGE_SSH_USER", "BRIDGE_SSH_KEY",
@@ -51,8 +51,8 @@ def _read_env_values() -> dict:
                 continue
             k, v = s.split("=", 1)
             k, v_str = k.strip(), v.strip()
-            if v_str.startswith('"') and '"' in v_str[1:]:
-                v_clean = v_str[1:v_str.find('"', 1)].replace('\\"', '"')
+            if v_str.startswith('"') and v_str.endswith('"') and len(v_str) >= 2:
+                v_clean = v_str[1:-1].replace('\\"', '"').replace('\\\\', '\\')
             elif v_str.startswith("'") and "'" in v_str[1:]:
                 v_clean = v_str[1:v_str.find("'", 1)]
             else:
@@ -121,6 +121,11 @@ def _write_env_values(updates: dict):
             config.FISH_LATENCY = val
         elif k == "FISH_ENABLED":
             config.FISH_ENABLED = val != "0"
+        elif k == "FISH_VOLUME":
+            try:
+                config.FISH_VOLUME = float(val)
+            except ValueError:
+                pass
         elif k == "DEFAULT_CITY":
             config.DEFAULT_CITY = val
         elif k == "SYSTEM_PROMPT_EXTRA":

@@ -29,6 +29,7 @@ def _build_body(text: str, voice: str | None) -> dict:
         "sample_rate": config.FISH_SAMPLE_RATE,
         "latency": config.FISH_LATENCY,
         "normalize": True,
+        "prosody": {"speed": 1.0, "volume": config.FISH_VOLUME},
     }
     if config.FISH_LANGUAGE:
         body["language"] = config.FISH_LANGUAGE
