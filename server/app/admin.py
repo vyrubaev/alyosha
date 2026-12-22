@@ -176,6 +176,18 @@ async def save_settings(request: Request):
     _check_auth(request)
     body = await request.json()
     _write_env_values(body.get("settings") or {})
+    updates = body.get("settings") or {}
+    if "FISH_ENABLED" in updates:
+        val_f = "1" if str(updates["FISH_ENABLED"]).strip() != "0" else "0"
+        try:
+            await _run_speaker_ssh(
+                f"grep -q '^QUASAR_FISH_TTS=' /data/opt/quasar-bridge/runtime.env && "
+                f"sed -i 's|^QUASAR_FISH_TTS=.*|QUASAR_FISH_TTS={val_f}|' /data/opt/quasar-bridge/runtime.env || "
+                f"echo 'QUASAR_FISH_TTS={val_f}' >> /data/opt/quasar-bridge/runtime.env; "
+                f"sh /data/opt/quasar-bridge/app/control.sh restart"
+            )
+        except Exception:
+            pass
     return JSONResponse({"status": "ok", "settings": _read_env_values()})
 
 
