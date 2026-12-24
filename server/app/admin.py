@@ -1,4 +1,4 @@
-"""Бэкенд веб-панели управления: настройки .env, системный промпт, дашборд колонки и устройства."""
+"""Бэкенд веб-панели управления: настройки .env, пресеты промпта, дашборд колонки и устройства."""
 import asyncio
 import json
 import os
@@ -11,23 +11,22 @@ from . import agent, config
 router = APIRouter()
 BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR.parent / ".env"
+PROMPTS_PATH = BASE_DIR.parent / "prompts.json"
 HTML_PATH = BASE_DIR / "static" / "admin.html"
 
 EDITABLE_KEYS = [
     "LLM_BASE_URL", "LLM_MODEL", "REASONING_EFFORT", "MAX_OUTPUT_TOKENS",
     "FISH_MODEL", "FISH_VOICE", "FISH_LATENCY", "FISH_ENABLED", "FISH_VOLUME",
-    "DEFAULT_CITY", "SYSTEM_PROMPT_EXTRA",
+    "DEFAULT_CITY",
     "PORTRAIT_OWNER_NAME", "PORTRAIT_OWNER_DEPTH", "PORTRAIT_GUESTS_DEPTH",
     "BRIDGE_SSH_HOST", "BRIDGE_SSH_PORT", "BRIDGE_SSH_USER", "BRIDGE_SSH_KEY",
 ]
-
 
 def _check_auth(request: Request):
     header = request.headers.get("authorization", "")
     key = header[7:].strip() if header.lower().startswith("bearer ") else header.strip()
     if not config.CLIENT_KEYS.get(key):
         raise HTTPException(status_code=401, detail="Неверный ключ доступа")
-
 
 def _quote_val(val: str) -> str:
     val = str(val).replace("\r", " ").replace("\n", " ").strip()
@@ -36,13 +35,36 @@ def _quote_val(val: str) -> str:
         return f'"{escaped}"'
     return val
 
+def _load_prompts_store() -> dict:
+    factory = agent.SYSTEM_PROMPT.strip()
+    default_store = {
+        "active": "default",
+        "presets": {
+            "default": {"name": "Заводской стандарт", "text": factory},
+        },
+    }
+    if not PROMPTS_PATH.exists():
+        PROMPTS_PATH.write_text(json.dumps(default_store, ensure_ascii=False, indent=2), encoding="utf-8")
+        config.CUSTOM_SYSTEM_PROMPT = factory
+        return default_store
+    try:
+        store = json.loads(PROMPTS_PATH.read_text(encoding="utf-8"))
+        active_id = store.get("active", "default")
+        presets = store.get("presets") or default_store["presets"]
+        if active_id in presets:
+            config.CUSTOM_SYSTEM_PROMPT = presets[active_id]["text"]
+        return {"active": active_id, "presets": presets}
+    except Exception:
+        return default_store
+
+_load_prompts_store()
 
 def _read_env_values() -> dict:
     data = {
-        "BRIDGE_SSH_HOST": os.getenv("BRIDGE_SSH_HOST", "192.168.88.30"),
+        "BRIDGE_SSH_HOST": os.getenv("BRIDGE_SSH_HOST", ""),
         "BRIDGE_SSH_PORT": os.getenv("BRIDGE_SSH_PORT", "2222"),
         "BRIDGE_SSH_USER": os.getenv("BRIDGE_SSH_USER", "root"),
-        "BRIDGE_SSH_KEY": os.getenv("BRIDGE_SSH_KEY", "/root/.ssh/yandex_station_lite"),
+        "BRIDGE_SSH_KEY": os.getenv("BRIDGE_SSH_KEY", ""),
     }
     if ENV_PATH.exists():
         for line in ENV_PATH.read_text(encoding="utf-8").splitlines():
@@ -53,17 +75,15 @@ def _read_env_values() -> dict:
             k, v_str = k.strip(), v.strip()
             if v_str.startswith('"') and v_str.endswith('"') and len(v_str) >= 2:
                 v_clean = v_str[1:-1].replace('\\"', '"').replace('\\\\', '\\')
-            elif v_str.startswith("'") and "'" in v_str[1:]:
-                v_clean = v_str[1:v_str.find("'", 1)]
+            elif v_str.startswith("'") and v_str.endswith("'") and len(v_str) >= 2:
+                v_clean = v_str[1:-1]
+            elif v_str.startswith("#"):
+                v_clean = ""
             else:
-                if v_str.startswith("#"):
-                    v_clean = ""
-                else:
-                    v_clean = v_str.split(" #", 1)[0].strip() if " #" in v_str else v_str
+                v_clean = v_str.split(" #", 1)[0].strip() if " #" in v_str else v_str
             if k in EDITABLE_KEYS:
                 data[k] = v_clean
     return data
-
 
 def _write_env_values(updates: dict):
     if "MAX_OUTPUT_TOKENS" in updates and str(updates["MAX_OUTPUT_TOKENS"]).strip():
@@ -128,15 +148,12 @@ def _write_env_values(updates: dict):
                 pass
         elif k == "DEFAULT_CITY":
             config.DEFAULT_CITY = val
-        elif k == "SYSTEM_PROMPT_EXTRA":
-            config.SYSTEM_PROMPT_EXTRA = val
         elif k == "PORTRAIT_OWNER_NAME":
             config.PORTRAIT_OWNER_NAME = val
         elif k == "PORTRAIT_OWNER_DEPTH":
             config.PORTRAIT_OWNER_DEPTH = val.lower()
         elif k == "PORTRAIT_GUESTS_DEPTH":
             config.PORTRAIT_GUESTS_DEPTH = val.lower()
-
 
 async def _run_speaker_ssh(remote_cmd: str, stdin_bytes: bytes | None = None) -> tuple[int, str, str]:
     env = _read_env_values()
@@ -164,19 +181,17 @@ async def _run_speaker_ssh(remote_cmd: str, stdin_bytes: bytes | None = None) ->
     stdout, stderr = await asyncio.wait_for(proc.communicate(input=stdin_bytes), timeout=8.0)
     return proc.returncode or 0, stdout.decode("utf-8", errors="replace"), stderr.decode("utf-8", errors="replace")
 
-
 @router.get("/admin/api/settings")
 async def get_settings(request: Request):
     _check_auth(request)
-    return JSONResponse({"settings": _read_env_values(), "base_prompt": agent.SYSTEM_PROMPT.strip()})
-
+    return JSONResponse({"settings": _read_env_values()})
 
 @router.post("/admin/api/settings")
 async def save_settings(request: Request):
     _check_auth(request)
     body = await request.json()
-    _write_env_values(body.get("settings") or {})
     updates = body.get("settings") or {}
+    _write_env_values(updates)
     if "FISH_ENABLED" in updates:
         val_f = "1" if str(updates["FISH_ENABLED"]).strip() != "0" else "0"
         try:
@@ -190,6 +205,42 @@ async def save_settings(request: Request):
             pass
     return JSONResponse({"status": "ok", "settings": _read_env_values()})
 
+@router.get("/admin/api/prompts")
+async def get_prompts(request: Request):
+    _check_auth(request)
+    store = _load_prompts_store()
+    return JSONResponse({**store, "factory_default": agent.SYSTEM_PROMPT.strip()})
+
+@router.post("/admin/api/prompts")
+async def save_prompt_preset(request: Request):
+    _check_auth(request)
+    body = await request.json()
+    action = body.get("action", "save")
+    store = _load_prompts_store()
+    presets = store["presets"]
+    pid = str(body.get("id") or "").strip()
+
+    if action == "delete":
+        if pid and pid != "default" and pid in presets:
+            del presets[pid]
+            if store["active"] == pid:
+                store["active"] = "default"
+    else:
+        name = str(body.get("name") or "Новый пресет").strip()
+        text = str(body.get("text") or "").strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="Текст промпта не может быть пустым")
+        if not pid or action == "create":
+            pid = f"preset_{len(presets) + 1}_{os.urandom(2).hex()}"
+        presets[pid] = {"name": name, "text": text}
+        store["active"] = pid
+
+    active_id = store["active"]
+    if active_id in presets:
+        config.CUSTOM_SYSTEM_PROMPT = presets[active_id]["text"]
+
+    PROMPTS_PATH.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+    return JSONResponse({"status": "ok", **store, "factory_default": agent.SYSTEM_PROMPT.strip()})
 
 @router.get("/admin/api/speaker")
 async def get_speaker_info(request: Request):
@@ -244,7 +295,6 @@ async def get_speaker_info(request: Request):
         "devices": devices,
     })
 
-
 @router.post("/admin/api/speaker/devices")
 async def save_speaker_devices(request: Request):
     _check_auth(request)
@@ -284,7 +334,6 @@ async def save_speaker_devices(request: Request):
     if rc2 != 0:
         raise HTTPException(status_code=502, detail=f"Ошибка записи: {err2 or out2}")
     return JSONResponse({"status": "ok", "devices": cleaned})
-
 
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_page():

@@ -32,3 +32,4 @@ quasar-bridge-*
 Thumbs.db
 .idea/
 .vscode/
+server/prompts.json

@@ -32,17 +32,17 @@
   .row { margin-bottom: 11px; }
   label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 500; }
   input, select, textarea { width: 100%; background: var(--input-bg); border: 1px solid var(--border); color: var(--text); padding: 8px 10px; border-radius: 8px; font-size: 13.5px; font-family: inherit; }
-  textarea { resize: vertical; min-height: 72px; line-height: 1.4; }
-  textarea[readonly] { opacity: 0.78; font-size: 12px; min-height: 84px; }
+  textarea { resize: vertical; min-height: 115px; line-height: 1.42; }
   input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
-  .btn { background: var(--accent); color: #fff; border: none; padding: 9px 15px; border-radius: 8px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+  .btn { background: var(--accent); color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
   .btn:hover { background: var(--accent-hover); }
   .btn-sec { background: var(--sec-bg); color: var(--sec-text); }
+  .btn-danger { background: #dc2626; color: #fff; }
   .btn-sm { padding: 5px 10px; font-size: 12px; }
   .status { margin-top: 8px; font-size: 13px; min-height: 18px; }
   .ok { color: var(--ok); }
   .err { color: var(--err); }
-  .flex { display: flex; gap: 8px; align-items: center; }
+  .flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; line-height: 1.35; }
 </style>
 </head>
@@ -82,7 +82,26 @@
     <div class="grid">
       <div>
         <div class="card">
-          <h2>🧠 Мозг и системный промпт (LLM)</h2>
+          <h2>🎭 Пресеты системного промпта</h2>
+          <div class="flex">
+            <div class="row" style="flex:1;"><label>Активный пресет</label><select id="presetSelect" onchange="onSelectPreset()"></select></div>
+            <div class="row" style="flex:1;"><label>Название пресета</label><input id="presetName" placeholder="Например: Алёша из Тбилиси"></div>
+          </div>
+          <div class="row">
+            <label>Полный текст системного промпта</label>
+            <textarea id="presetText"></textarea>
+          </div>
+          <div class="flex">
+            <button class="btn" onclick="savePreset('save')">💾 Применить</button>
+            <button class="btn btn-sec" onclick="savePreset('create')">➕ Как новый</button>
+            <button class="btn btn-sec" onclick="resetFactoryPrompt()">↺ Заводской</button>
+            <button class="btn btn-danger" id="delPresetBtn" onclick="savePreset('delete')">🗑️ Удалить</button>
+          </div>
+          <div class="status" id="promptStatus"></div>
+        </div>
+
+        <div class="card">
+          <h2>🧠 Модель нейросети и память (LLM)</h2>
           <div class="flex">
             <div class="row" style="flex:1;"><label>Base URL</label><input id="LLM_BASE_URL"></div>
             <div class="row" style="flex:1;"><label>Модель (LLM_MODEL)</label><input id="LLM_MODEL"></div>
@@ -91,22 +110,6 @@
             <div class="row" style="flex:1;"><label>Макс. токенов (64–32768)</label><input type="number" id="MAX_OUTPUT_TOKENS"></div>
             <div class="row" style="flex:1;"><label>Reasoning Effort</label><input id="REASONING_EFFORT" placeholder="пусто = выкл"></div>
           </div>
-          <div class="row">
-            <label>Базовый системный промпт (стандарт ядра)</label>
-            <textarea id="basePrompt" readonly></textarea>
-          </div>
-          <div class="row">
-            <label>
-              Дополнение к промпту (SYSTEM_PROMPT_EXTRA)
-              <button type="button" class="btn btn-sec btn-sm" style="float:right;" onclick="resetExtraPrompt()">Сбросить к стандарту</button>
-            </label>
-            <textarea id="SYSTEM_PROMPT_EXTRA" placeholder="Например: Тебя зовут Алёша, ты живёшь в Тбилиси..."></textarea>
-            <div class="hint">Склеивается с базовым промптом. Нажмите «Сбросить к стандарту», чтобы оставить только базовый промпт.</div>
-          </div>
-        </div>
-
-        <div class="card">
-          <h2>🧩 Память и контекст</h2>
           <div class="flex">
             <div class="row" style="flex:1;"><label>Город по умолчанию</label><input id="DEFAULT_CITY" placeholder="Тбилиси"></div>
             <div class="row" style="flex:1;"><label>Имя хозяина</label><input id="PORTRAIT_OWNER_NAME" placeholder="Виктор"></div>
@@ -124,11 +127,14 @@
             <div class="row" style="flex:1;"><label>Озвучка вторым голосом</label><select id="FISH_ENABLED"><option value="1">Включена (Fish Audio)</option><option value="0">Выключена (Алиса)</option></select></div>
             <div class="row" style="flex:1;"><label>Модель синтеза</label><select id="FISH_MODEL"><option value="s2.1-pro-free">s2.1-pro-free (Бесплатная)</option><option value="s3-pro">s3-pro (Платная Pro)</option></select></div>
           </div>
-          <div class="flex"><div class="row" style="flex:2;"><label>ID голоса из библиотеки Fish (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Пусто = голос по умолчанию"></div><div class="row" style="flex:1;"><label>Громкость (дБ, 0..+12)</label><input type="number" step="1" min="-10" max="15" id="FISH_VOLUME" value="4"></div></div>
+          <div class="flex">
+            <div class="row" style="flex:2;"><label>ID голоса из библиотеки Fish (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Пусто = голос по умолчанию"></div>
+            <div class="row" style="flex:1;"><label>Громкость (дБ)</label><input type="number" step="1" min="-10" max="15" id="FISH_VOLUME"></div>
+          </div>
           <div class="row">
             <label>Проверка голоса в браузере</label>
             <div class="flex">
-              <input id="testText" value="Вах, слушай, дорогой! Я Алёша, твой новый помощник из Тбилиси.">
+              <input id="testText" value="Вах, слушай, дорогой! Я Алёша, твой помощник из Тбилиси.">
               <button class="btn btn-sec" onclick="testVoice()">▶ Тест</button>
             </div>
             <audio id="player" controls style="width:100%; margin-top:8px; display:none;"></audio>
@@ -139,7 +145,7 @@
           <h2>🏠 Устройства умного дома (на колонке)</h2>
           <div class="row">
             <label>Корни слов устройств для родной Алисы (через запятую)</label>
-            <textarea id="devicesList" placeholder="свет, ламп, елк, ёлк, розетк..."></textarea>
+            <textarea id="devicesList" style="min-height:72px;" placeholder="свет, ламп, елк, ёлк, розетк..."></textarea>
             <div class="hint">Команды с этими словами мост отдаст Алисе. После сохранения мост на колонке перезапустится сам.</div>
           </div>
           <button class="btn" onclick="saveDevices()">📡 Сохранить на колонку</button>
@@ -167,9 +173,10 @@
 const KEYS = [
   "LLM_BASE_URL","LLM_MODEL","REASONING_EFFORT","MAX_OUTPUT_TOKENS",
   "FISH_MODEL","FISH_VOICE","FISH_ENABLED","FISH_VOLUME","DEFAULT_CITY",
-  "SYSTEM_PROMPT_EXTRA","PORTRAIT_OWNER_NAME","PORTRAIT_OWNER_DEPTH","PORTRAIT_GUESTS_DEPTH",
+  "PORTRAIT_OWNER_NAME","PORTRAIT_OWNER_DEPTH","PORTRAIT_GUESTS_DEPTH",
   "BRIDGE_SSH_HOST","BRIDGE_SSH_PORT","BRIDGE_SSH_USER","BRIDGE_SSH_KEY"
 ];
+let PROMPTS_DATA = { active: "default", presets: {}, factory_default: "" };
 
 function applyTheme(t) {
   document.documentElement.setAttribute("data-theme", t);
@@ -182,16 +189,67 @@ function toggleTheme() {
 }
 applyTheme(localStorage.getItem("alyosha_theme") || "light");
 
-function resetExtraPrompt() {
-  document.getElementById("SYSTEM_PROMPT_EXTRA").value = "";
-}
 function getKey() { return localStorage.getItem("alyosha_key") || ""; }
-
 async function login() {
   const k = document.getElementById("apiKey").value.trim();
   if (!k) return;
   localStorage.setItem("alyosha_key", k);
   await loadAll();
+}
+
+function renderPresets() {
+  const sel = document.getElementById("presetSelect");
+  sel.innerHTML = "";
+  Object.entries(PROMPTS_DATA.presets || {}).forEach(([id, obj]) => {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = obj.name || id;
+    sel.appendChild(opt);
+  });
+  if (PROMPTS_DATA.active && PROMPTS_DATA.presets[PROMPTS_DATA.active]) {
+    sel.value = PROMPTS_DATA.active;
+  }
+  onSelectPreset();
+}
+
+function onSelectPreset() {
+  const id = document.getElementById("presetSelect").value;
+  const item = (PROMPTS_DATA.presets || {})[id];
+  if (item) {
+    document.getElementById("presetName").value = item.name || "";
+    document.getElementById("presetText").value = item.text || "";
+  }
+  document.getElementById("delPresetBtn").style.display = id === "default" ? "none" : "inline-block";
+}
+
+function resetFactoryPrompt() {
+  if (PROMPTS_DATA.factory_default) {
+    document.getElementById("presetText").value = PROMPTS_DATA.factory_default;
+  }
+}
+
+async function savePreset(action) {
+  const st = document.getElementById("promptStatus");
+  st.textContent = "Обновляю пресет...";
+  const id = document.getElementById("presetSelect").value;
+  const res = await fetch("/admin/api/prompts", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: action,
+      id: id,
+      name: document.getElementById("presetName").value,
+      text: document.getElementById("presetText").value
+    })
+  });
+  if (res.ok) {
+    PROMPTS_DATA = await res.json();
+    renderPresets();
+    st.innerHTML = '<span class="ok">✓ Промпт применён!</span>';
+  } else {
+    const err = await res.json().catch(() => ({}));
+    st.innerHTML = '<span class="err">Ошибка: ' + (err.detail || "сбой") + '</span>';
+  }
 }
 
 async function loadAll() {
@@ -205,8 +263,14 @@ async function loadAll() {
   }
   const data = await res.json();
   const s = data.settings || {};
-  if (data.base_prompt) document.getElementById("basePrompt").value = data.base_prompt;
   KEYS.forEach(id => { const el = document.getElementById(id); if (el && s[id] !== undefined) el.value = s[id]; });
+
+  const pr = await fetch("/admin/api/prompts", { headers: { "Authorization": "Bearer " + k } });
+  if (pr.ok) {
+    PROMPTS_DATA = await pr.json();
+    renderPresets();
+  }
+
   document.getElementById("authCard").style.display = "none";
   document.getElementById("mainPanel").style.display = "block";
   document.getElementById("refreshBtn").style.display = "inline-block";

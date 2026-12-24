@@ -239,7 +239,7 @@ async def run_agent(messages: list, client: str = "") -> tuple[str, dict]:
     # ленивая подгрузка памяти: только релевантное под последний вопрос
     last_user = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
     mem = memory.recall(client, last_user or "")
-    sys_content = SYSTEM_PROMPT + (f'\nДополнительные инструкции пользователя: {config.SYSTEM_PROMPT_EXTRA}\n' if config.SYSTEM_PROMPT_EXTRA else '')
+    sys_content = getattr(config, 'CUSTOM_SYSTEM_PROMPT', '') or SYSTEM_PROMPT + (f'\nДополнительные инструкции пользователя: {config.SYSTEM_PROMPT_EXTRA}\n' if config.SYSTEM_PROMPT_EXTRA else '')
     if mem:
         sys_content += "\n\nЧто известно о пользователе:\n" + mem
         meta["memory_used"] = True
