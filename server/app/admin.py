@@ -16,7 +16,7 @@ HTML_PATH = BASE_DIR / "static" / "admin.html"
 
 EDITABLE_KEYS = [
     "LLM_BASE_URL", "LLM_MODEL", "REASONING_EFFORT", "MAX_OUTPUT_TOKENS",
-    "FISH_MODEL", "FISH_VOICE", "FISH_LATENCY", "FISH_ENABLED", "FISH_VOLUME",
+    "FISH_MODEL", "FISH_VOICE", "FISH_LATENCY", "FISH_ENABLED",
     "DEFAULT_CITY",
     "PORTRAIT_OWNER_NAME", "PORTRAIT_OWNER_DEPTH", "PORTRAIT_GUESTS_DEPTH",
     "BRIDGE_SSH_HOST", "BRIDGE_SSH_PORT", "BRIDGE_SSH_USER", "BRIDGE_SSH_KEY",
@@ -142,11 +142,6 @@ def _write_env_values(updates: dict):
             config.FISH_LATENCY = val
         elif k == "FISH_ENABLED":
             config.FISH_ENABLED = val != "0"
-        elif k == "FISH_VOLUME":
-            try:
-                config.FISH_VOLUME = float(val)
-            except ValueError:
-                pass
         elif k == "DEFAULT_CITY":
             config.DEFAULT_CITY = val
         elif k == "PORTRAIT_OWNER_NAME":
@@ -278,9 +273,9 @@ async def get_speaker_info(request: Request):
             sec[cur].append(line)
 
     mem_p = (" ".join(sec.get("MEM", []))).split()
-    mem_str = f"{mem_p[1]} / {mem_p[0]} МБ (свободно {mem_p[2]} МБ)" if len(mem_p) >= 3 else "н/д"
+    mem_info = {"total": int(mem_p[0]), "used": int(mem_p[1]), "free": int(mem_p[2])} if len(mem_p) >= 3 and mem_p[0].isdigit() else None
     disk_p = (" ".join(sec.get("DISK", []))).split()
-    disk_str = f"{disk_p[1]} / {disk_p[0]} ({disk_p[3]})" if len(disk_p) >= 4 else "н/д"
+    disk_info = {"total": disk_p[0], "used": disk_p[1], "free": disk_p[2], "pct": int(disk_p[3].rstrip("%"))} if len(disk_p) >= 4 and disk_p[3].rstrip("%").isdigit() else None
     up_raw = " ".join(sec.get("UPTIME", [])).strip()
     up_m = re.search(r"up\s+([^,]+)", up_raw)
     devices = []
@@ -297,7 +292,7 @@ async def get_speaker_info(request: Request):
 
     return JSONResponse({
         "online": True, "host": env.get("BRIDGE_SSH_HOST"),
-        "mem": mem_str, "disk": disk_str,
+        "mem": mem_info, "disk": disk_info,
         "uptime": up_m.group(1) if up_m else up_raw,
         "bridge_status": " ".join(sec.get("BRIDGE", [])).strip(),
         "devices": devices,

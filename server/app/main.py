@@ -7,9 +7,10 @@ import uuid
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import config, agent, fish_tts, memory, usage, admin
+from . import config, agent, fish_tts, memory, usage, admin, admin
 
 app = FastAPI(title="local-llm-server")
+app.include_router(admin.router)
 app.include_router(admin.router)
 MODEL_ID = "local-llm"
 

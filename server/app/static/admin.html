@@ -22,9 +22,12 @@
   h1 { font-size: 21px; margin: 0; color: var(--accent); }
   .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
   .dash { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
   .stat-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-  .stat-val { font-size: 14.5px; font-weight: 600; }
+  .stat-val { font-size: 15.5px; font-weight: 600; }
+  .stat-sub { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+  .bar { height: 5px; background: var(--border); border-radius: 99px; overflow: hidden; margin-top: 7px; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; transition: width 0.3s; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
   @media (max-width: 840px) { .grid { grid-template-columns: 1fr; } }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
@@ -73,10 +76,28 @@
 
   <div id="mainPanel" style="display:none;">
     <div class="dash">
-      <div class="stat"><div class="stat-label">Колонка (<span id="spHost">—</span>)</div><div class="stat-val" id="spOnline">Опрос...</div></div>
-      <div class="stat"><div class="stat-label">Мост Quasar Bridge</div><div class="stat-val" id="spBridge">—</div></div>
-      <div class="stat"><div class="stat-label">Свободная ОЗУ колонки</div><div class="stat-val" id="spMem">—</div></div>
-      <div class="stat"><div class="stat-label">Память /bkupgrade и аптайм</div><div class="stat-val" id="spDisk">—</div></div>
+      <div class="stat">
+        <div class="stat-label">Яндекс Станция (<span id="spHost">—</span>)</div>
+        <div class="stat-val" id="spOnline">Опрос...</div>
+        <div class="stat-sub" id="spUptime">Проверка связи...</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Голосовой мост</div>
+        <div class="stat-val" id="spBridge">—</div>
+        <div class="stat-sub" id="spBridgeSub">Quasar Bridge</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Оперативная память (ОЗУ)</div>
+        <div class="stat-val" id="spMem">—</div>
+        <div class="bar"><div class="bar-fill" id="spMemBar" style="width:0%"></div></div>
+        <div class="stat-sub" id="spMemSub">—</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Внутренняя память (Флеш)</div>
+        <div class="stat-val" id="spDisk">—</div>
+        <div class="bar"><div class="bar-fill" id="spDiskBar" style="width:0%"></div></div>
+        <div class="stat-sub" id="spDiskSub">—</div>
+      </div>
     </div>
 
     <div class="grid">
@@ -127,10 +148,7 @@
             <div class="row" style="flex:1;"><label>Озвучка вторым голосом</label><select id="FISH_ENABLED"><option value="1">Включена (Fish Audio)</option><option value="0">Выключена (Алиса)</option></select></div>
             <div class="row" style="flex:1;"><label>Модель синтеза</label><select id="FISH_MODEL"><option value="s2.1-pro-free">s2.1-pro-free (Бесплатная)</option><option value="s3-pro">s3-pro (Платная Pro)</option></select></div>
           </div>
-          <div class="flex">
-            <div class="row" style="flex:2;"><label>ID голоса из библиотеки Fish (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Пусто = голос по умолчанию"></div>
-            <div class="row" style="flex:1;"><label>Громкость (дБ)</label><input type="number" step="1" min="-10" max="15" id="FISH_VOLUME"></div>
-          </div>
+          <div class="row"><label>ID голоса из библиотеки Fish (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Пусто = голос по умолчанию"></div>
           <div class="row">
             <label>Проверка голоса в браузере</label>
             <div class="flex">
@@ -172,7 +190,7 @@
 <script>
 const KEYS = [
   "LLM_BASE_URL","LLM_MODEL","REASONING_EFFORT","MAX_OUTPUT_TOKENS",
-  "FISH_MODEL","FISH_VOICE","FISH_ENABLED","FISH_VOLUME","DEFAULT_CITY",
+  "FISH_MODEL","FISH_VOICE","FISH_ENABLED","DEFAULT_CITY",
   "PORTRAIT_OWNER_NAME","PORTRAIT_OWNER_DEPTH","PORTRAIT_GUESTS_DEPTH",
   "BRIDGE_SSH_HOST","BRIDGE_SSH_PORT","BRIDGE_SSH_USER","BRIDGE_SSH_KEY"
 ];
@@ -293,9 +311,24 @@ async function loadSpeaker() {
     return;
   }
   document.getElementById("spOnline").innerHTML = '<span class="ok">● В сети</span>';
-  document.getElementById("spBridge").textContent = d.bridge_status || "Запущен";
-  document.getElementById("spMem").textContent = d.mem || "—";
-  document.getElementById("spDisk").textContent = (d.disk || "—") + (d.uptime ? " · up " + d.uptime : "");
+  document.getElementById("spUptime").textContent = d.uptime ? "Без перезагрузки: " + d.uptime : "Подключена по SSH";
+  const isOk = (d.bridge_status || "").toLowerCase().includes("healthy");
+  const pidM = (d.bridge_status || "").match(/PID\s*(\d+)/i);
+  document.getElementById("spBridge").innerHTML = isOk ? '<span class="ok">● Активен</span>' : (d.bridge_status || "Запущен");
+  document.getElementById("spBridgeSub").textContent = pidM ? "Quasar Bridge · PID " + pidM[1] : "Quasar Bridge";
+  if (d.mem && typeof d.mem === "object") {
+    const pct = Math.min(100, Math.round((d.mem.used / d.mem.total) * 100));
+    document.getElementById("spMem").textContent = "Свободно " + d.mem.free + " МБ";
+    document.getElementById("spMemBar").style.width = pct + "%";
+    document.getElementById("spMemBar").style.background = d.mem.free < 20 ? "var(--err)" : "var(--ok)";
+    document.getElementById("spMemSub").textContent = "Занято " + d.mem.used + " из " + d.mem.total + " МБ (" + pct + "%)";
+  }
+  if (d.disk && typeof d.disk === "object") {
+    document.getElementById("spDisk").textContent = "Свободно " + d.disk.free;
+    document.getElementById("spDiskBar").style.width = d.disk.pct + "%";
+    document.getElementById("spDiskBar").style.background = d.disk.pct > 85 ? "var(--err)" : "var(--accent)";
+    document.getElementById("spDiskSub").textContent = "Занято " + d.disk.used + " из " + d.disk.total + " (" + d.disk.pct + "%)";
+  }
   if (Array.isArray(d.devices) && d.devices.length) document.getElementById("devicesList").value = d.devices.join(", ");
 }
 
