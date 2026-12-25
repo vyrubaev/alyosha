@@ -50,7 +50,8 @@ def _load_prompts_store() -> dict:
     try:
         store = json.loads(PROMPTS_PATH.read_text(encoding="utf-8"))
         active_id = store.get("active", "default")
-        presets = store.get("presets") or default_store["presets"]
+        presets = store.get("presets") or {}
+        presets["default"] = {"name": "Заводской стандарт", "text": factory}
         if active_id in presets:
             config.CUSTOM_SYSTEM_PROMPT = presets[active_id]["text"]
         return {"active": active_id, "presets": presets}
@@ -221,16 +222,23 @@ async def save_prompt_preset(request: Request):
     pid = str(body.get("id") or "").strip()
 
     if action == "delete":
-        if pid and pid != "default" and pid in presets:
+        if pid == "default":
+            raise HTTPException(status_code=400, detail="Заводской пресет нельзя удалить")
+        if pid and pid in presets:
             del presets[pid]
             if store["active"] == pid:
                 store["active"] = "default"
+    elif action == "activate":
+        if pid in presets:
+            store["active"] = pid
     else:
         name = str(body.get("name") or "Новый пресет").strip()
         text = str(body.get("text") or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="Текст промпта не может быть пустым")
-        if not pid or action == "create":
+        if pid == "default" or not pid or action == "create":
+            if pid == "default" and name == "Заводской стандарт":
+                name = f"Мой пресет #{len(presets)}"
             pid = f"preset_{len(presets) + 1}_{os.urandom(2).hex()}"
         presets[pid] = {"name": name, "text": text}
         store["active"] = pid

@@ -215,11 +215,16 @@ function renderPresets() {
 function onSelectPreset() {
   const id = document.getElementById("presetSelect").value;
   const item = (PROMPTS_DATA.presets || {})[id];
+  const isDef = id === "default";
   if (item) {
     document.getElementById("presetName").value = item.name || "";
     document.getElementById("presetText").value = item.text || "";
   }
-  document.getElementById("delPresetBtn").style.display = id === "default" ? "none" : "inline-block";
+  document.getElementById("presetName").readOnly = isDef;
+  document.getElementById("delPresetBtn").style.display = isDef ? "none" : "inline-block";
+  if (isDef && PROMPTS_DATA.active !== "default") {
+    savePreset("activate");
+  }
 }
 
 function resetFactoryPrompt() {
