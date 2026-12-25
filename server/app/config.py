@@ -31,6 +31,7 @@ MAX_OUTPUT_TOKENS = int(os.getenv("MAX_OUTPUT_TOKENS", "1024"))
 
 # --- Yandex Search API ---
 YANDEX_SEARCH_KEY = os.getenv("YANDEX_SEARCH_KEY", "")
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")
 YANDEX_FOLDER_ID = os.getenv("YANDEX_FOLDER_ID", "")
 YANDEX_SEARCH_TYPE = os.getenv("YANDEX_SEARCH_TYPE", "SEARCH_TYPE_RU")
 YANDEX_SEARCH_URL = os.getenv(

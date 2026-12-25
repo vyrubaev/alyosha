@@ -135,6 +135,7 @@
             <div class="row" style="flex:1;"><label>Город по умолчанию</label><input id="DEFAULT_CITY" placeholder="Тбилиси"></div>
             <div class="row" style="flex:1;"><label>Имя хозяина</label><input id="PORTRAIT_OWNER_NAME" placeholder="Виктор"></div>
           </div>
+          <div class="row"><label>Ключ поиска Tavily API (TAVILY_API_KEY)</label><input type="password" id="TAVILY_API_KEY" placeholder="tvly-... (пусто = бесплатный поиск DuckDuckGo)"></div>
           <div class="flex">
             <div class="row" style="flex:1;"><label>Память о хозяине</label><select id="PORTRAIT_OWNER_DEPTH"><option value="full">full (Подробно)</option><option value="light">light (Поверхностно)</option><option value="off">off (Выкл)</option></select></div>
             <div class="row" style="flex:1;"><label>Память о гостях</label><select id="PORTRAIT_GUESTS_DEPTH"><option value="light">light (Поверхностно)</option><option value="full">full (Подробно)</option><option value="off">off (Выкл)</option></select></div>
@@ -160,13 +161,36 @@
         </div>
 
         <div class="card">
-          <h2>🏠 Устройства умного дома (на колонке)</h2>
+          <h2>🏠 Маршрутизация и умный дом (на колонке)</h2>
+          <div class="flex">
+            <div class="row" style="flex:2;">
+              <label>Кто отвечает на обычные вопросы</label>
+              <select id="defaultRoute">
+                <option value="llm">Алёша отвечает на всё (Алиса — только дом и музыка)</option>
+                <option value="yandex">Алиса отвечает на всё (Алёша — по имени «Алёша»)</option>
+              </select>
+            </div>
+            <div class="row" style="flex:1;">
+              <label>Непрерывный диалог</label>
+              <select id="listenAfter">
+                <option value="true">Включён</option>
+                <option value="false">Выключен</option>
+              </select>
+            </div>
+          </div>
           <div class="row">
             <label>Корни слов устройств для родной Алисы (через запятую)</label>
-            <textarea id="devicesList" style="min-height:72px;" placeholder="свет, ламп, елк, ёлк, розетк..."></textarea>
-            <div class="hint">Команды с этими словами мост отдаст Алисе. После сохранения мост на колонке перезапустится сам.</div>
+            <textarea id="devicesList" style="min-height:64px;" placeholder="свет, ламп, елк, ёлк, розетк..."></textarea>
           </div>
-          <button class="btn" onclick="saveDevices()">📡 Сохранить на колонку</button>
+          <div class="flex">
+            <button class="btn" onclick="saveDevices(false)">📡 Сохранить на колонку</button>
+            <button class="btn btn-sec" onclick="toggleRawJson()">⚙️ Сырой config.json</button>
+          </div>
+          <div id="rawJsonBox" style="display:none; margin-top:12px;">
+            <label>Полный JSON маршрутизации (/data/opt/quasar-bridge/config.json)</label>
+            <textarea id="rawConfigText" style="min-height:180px; font-family:monospace; font-size:12px;"></textarea>
+            <button class="btn btn-sec btn-sm" style="margin-top:6px;" onclick="saveDevices(true)">💾 Записать сырой JSON</button>
+          </div>
           <div class="status" id="devStatus"></div>
         </div>
 
@@ -190,7 +214,7 @@
 <script>
 const KEYS = [
   "LLM_BASE_URL","LLM_MODEL","REASONING_EFFORT","MAX_OUTPUT_TOKENS",
-  "FISH_MODEL","FISH_VOICE","FISH_ENABLED","DEFAULT_CITY",
+  "FISH_MODEL","FISH_VOICE","FISH_ENABLED","DEFAULT_CITY","TAVILY_API_KEY",
   "PORTRAIT_OWNER_NAME","PORTRAIT_OWNER_DEPTH","PORTRAIT_GUESTS_DEPTH",
   "BRIDGE_SSH_HOST","BRIDGE_SSH_PORT","BRIDGE_SSH_USER","BRIDGE_SSH_KEY"
 ];
@@ -318,10 +342,11 @@ async function loadSpeaker() {
   document.getElementById("spBridgeSub").textContent = pidM ? "Quasar Bridge · PID " + pidM[1] : "Quasar Bridge";
   if (d.mem && typeof d.mem === "object") {
     const pct = Math.min(100, Math.round((d.mem.used / d.mem.total) * 100));
-    document.getElementById("spMem").textContent = "Свободно " + d.mem.free + " МБ";
+    const avail = d.mem.avail || d.mem.free;
+    document.getElementById("spMem").textContent = "Доступно " + avail + " МБ";
     document.getElementById("spMemBar").style.width = pct + "%";
-    document.getElementById("spMemBar").style.background = d.mem.free < 20 ? "var(--err)" : "var(--ok)";
-    document.getElementById("spMemSub").textContent = "Занято " + d.mem.used + " из " + d.mem.total + " МБ (" + pct + "%)";
+    document.getElementById("spMemBar").style.background = avail < 35 ? "var(--err)" : "var(--ok)";
+    document.getElementById("spMemSub").textContent = "Занято " + d.mem.used + " из " + d.mem.total + " МБ (пусто " + d.mem.free + " + кэш " + (d.mem.cache || 0) + ")";
   }
   if (d.disk && typeof d.disk === "object") {
     document.getElementById("spDisk").textContent = "Свободно " + d.disk.free;
@@ -329,7 +354,10 @@ async function loadSpeaker() {
     document.getElementById("spDiskBar").style.background = d.disk.pct > 85 ? "var(--err)" : "var(--accent)";
     document.getElementById("spDiskSub").textContent = "Занято " + d.disk.used + " из " + d.disk.total + " (" + d.disk.pct + "%)";
   }
+  if (d.default_route) document.getElementById("defaultRoute").value = d.default_route;
+  document.getElementById("listenAfter").value = d.listen_after_reply === false ? "false" : "true";
   if (Array.isArray(d.devices) && d.devices.length) document.getElementById("devicesList").value = d.devices.join(", ");
+  if (d.raw_config) document.getElementById("rawConfigText").value = d.raw_config;
 }
 
 async function saveSettings() {
@@ -351,19 +379,28 @@ async function saveSettings() {
   }
 }
 
-async function saveDevices() {
+function toggleRawJson() {
+  const box = document.getElementById("rawJsonBox");
+  box.style.display = box.style.display === "none" ? "block" : "none";
+}
+
+async function saveDevices(isRaw) {
   const st = document.getElementById("devStatus");
   st.textContent = "Обновляю колонку...";
-  const list = document.getElementById("devicesList").value.split(",").map(s => s.trim()).filter(Boolean);
+  const payload = isRaw ? {
+    raw_config: document.getElementById("rawConfigText").value
+  } : {
+    devices: document.getElementById("devicesList").value.split(",").map(s => s.trim()).filter(Boolean),
+    default_route: document.getElementById("defaultRoute").value,
+    listen_after_reply: document.getElementById("listenAfter").value === "true"
+  };
   const res = await fetch("/admin/api/speaker/devices", {
     method: "POST",
     headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
-    body: JSON.stringify({ devices: list })
+    body: JSON.stringify(payload)
   });
   if (res.ok) {
-    const d = await res.json();
-    document.getElementById("devicesList").value = (d.devices || list).join(", ");
-    st.innerHTML = '<span class="ok">✓ Устройства сохранены, мост перезапущен!</span>';
+    st.innerHTML = '<span class="ok">✓ Конфиг обновлён на колонке, мост перезапущен!</span>';
     loadSpeaker();
   } else {
     const err = await res.json().catch(() => ({}));

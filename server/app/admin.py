@@ -17,7 +17,7 @@ HTML_PATH = BASE_DIR / "static" / "admin.html"
 EDITABLE_KEYS = [
     "LLM_BASE_URL", "LLM_MODEL", "REASONING_EFFORT", "MAX_OUTPUT_TOKENS",
     "FISH_MODEL", "FISH_VOICE", "FISH_LATENCY", "FISH_ENABLED",
-    "DEFAULT_CITY",
+    "DEFAULT_CITY", "TAVILY_API_KEY",
     "PORTRAIT_OWNER_NAME", "PORTRAIT_OWNER_DEPTH", "PORTRAIT_GUESTS_DEPTH",
     "BRIDGE_SSH_HOST", "BRIDGE_SSH_PORT", "BRIDGE_SSH_USER", "BRIDGE_SSH_KEY",
 ]
@@ -144,6 +144,8 @@ def _write_env_values(updates: dict):
             config.FISH_ENABLED = val != "0"
         elif k == "DEFAULT_CITY":
             config.DEFAULT_CITY = val
+        elif k == "TAVILY_API_KEY":
+            config.TAVILY_API_KEY = val
         elif k == "PORTRAIT_OWNER_NAME":
             config.PORTRAIT_OWNER_NAME = val
         elif k == "PORTRAIT_OWNER_DEPTH":
@@ -273,14 +275,22 @@ async def get_speaker_info(request: Request):
             sec[cur].append(line)
 
     mem_p = (" ".join(sec.get("MEM", []))).split()
-    mem_info = {"total": int(mem_p[0]), "used": int(mem_p[1]), "free": int(mem_p[2])} if len(mem_p) >= 3 and mem_p[0].isdigit() else None
+    if len(mem_p) >= 3 and mem_p[0].isdigit():
+        t_m, u_m, f_m = int(mem_p[0]), int(mem_p[1]), int(mem_p[2])
+        avail_m = max(f_m, t_m - u_m)
+        mem_info = {"total": t_m, "used": u_m, "free": f_m, "avail": avail_m, "cache": max(0, avail_m - f_m)}
+    else:
+        mem_info = None
     disk_p = (" ".join(sec.get("DISK", []))).split()
     disk_info = {"total": disk_p[0], "used": disk_p[1], "free": disk_p[2], "pct": int(disk_p[3].rstrip("%"))} if len(disk_p) >= 4 and disk_p[3].rstrip("%").isdigit() else None
     up_raw = " ".join(sec.get("UPTIME", [])).strip()
     up_m = re.search(r"up\s+([^,]+)", up_raw)
-    devices = []
+    devices, def_route, listen_after, raw_cfg = [], "llm", True, ""
     try:
-        cfg_json = json.loads("\n".join(sec.get("CFG", [])))
+        raw_cfg = "\n".join(sec.get("CFG", [])).strip()
+        cfg_json = json.loads(raw_cfg)
+        def_route = cfg_json.get("routing", {}).get("default_route", "llm")
+        listen_after = bool(cfg_json.get("listen_after_reply", True))
         for rule in cfg_json.get("routing", {}).get("rules", []):
             if rule.get("name") == "home_devices":
                 groups = rule.get("match", {}).get("contains_all_groups")
@@ -296,38 +306,53 @@ async def get_speaker_info(request: Request):
         "uptime": up_m.group(1) if up_m else up_raw,
         "bridge_status": " ".join(sec.get("BRIDGE", [])).strip(),
         "devices": devices,
+        "default_route": def_route,
+        "listen_after_reply": listen_after,
+        "raw_config": raw_cfg,
     })
 
 @router.post("/admin/api/speaker/devices")
 async def save_speaker_devices(request: Request):
     _check_auth(request)
     body = await request.json()
-    cleaned = []
-    for item in (body.get("devices") or []):
-        w = str(item).strip().lower()
-        if w and w not in cleaned:
-            cleaned.append(w)
-    if not cleaned:
-        raise HTTPException(status_code=400, detail="Список устройств пуст")
 
-    rc, out, err = await _run_speaker_ssh("cat /data/opt/quasar-bridge/config.json")
-    if rc != 0:
-        raise HTTPException(status_code=502, detail=f"Ошибка чтения: {err}")
+    if "raw_config" in body and body["raw_config"] is not None:
+        try:
+            cfg_json = json.loads(str(body["raw_config"]))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Ошибка синтаксиса JSON: {e}")
+    else:
+        rc, out, err = await _run_speaker_ssh("cat /data/opt/quasar-bridge/config.json")
+        if rc != 0:
+            raise HTTPException(status_code=502, detail=f"Ошибка чтения: {err}")
+        try:
+            cfg_json = json.loads(out)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
 
-    try:
-        cfg_json = json.loads(out)
-        updated = False
-        for rule in cfg_json.get("routing", {}).get("rules", []):
-            if rule.get("name") == "home_devices":
-                groups = rule.get("match", {}).get("contains_all_groups")
-                if groups and isinstance(groups[0], list):
-                    groups[0] = cleaned
-                    updated = True
-                break
-        if not updated:
-            raise ValueError("Правило home_devices не найдено")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        if "devices" in body:
+            cleaned = [str(x).strip().lower() for x in (body.get("devices") or []) if str(x).strip()]
+            if not cleaned:
+                raise HTTPException(status_code=400, detail="Список устройств пуст")
+            for rule in cfg_json.get("routing", {}).get("rules", []):
+                if rule.get("name") == "home_devices":
+                    rule["match"]["contains_all_groups"][0] = cleaned
+                    break
+
+        if "default_route" in body and body["default_route"] in ("llm", "yandex"):
+            routing = cfg_json.setdefault("routing", {})
+            routing["default_route"] = body["default_route"]
+            rules = routing.setdefault("rules", [])
+            has_alyosha = any(r.get("name") == "alyosha_wake" for r in rules)
+            if not has_alyosha:
+                rules.insert(0, {
+                    "name": "alyosha_wake",
+                    "route": "llm",
+                    "match": {"regex": "^\\s*(?:алиса[,\\s]+)?(?:позови\\s+ал[её]шу|ал[её]ша)(?:[,\\s:!?.]|$)"}
+                })
+
+        if "listen_after_reply" in body:
+            cfg_json["listen_after_reply"] = bool(body["listen_after_reply"])
 
     payload = (json.dumps(cfg_json, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
     rc2, out2, err2 = await _run_speaker_ssh(
@@ -336,7 +361,7 @@ async def save_speaker_devices(request: Request):
     )
     if rc2 != 0:
         raise HTTPException(status_code=502, detail=f"Ошибка записи: {err2 or out2}")
-    return JSONResponse({"status": "ok", "devices": cleaned})
+    return JSONResponse({"status": "ok"})
 
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_page():
