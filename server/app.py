@@ -308,3 +308,38 @@ async def chat_completions(request: Request):
             "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
         }
     )
+
+# --- ADMIN ROUTES ---
+from admin_routes import create_admin_router
+
+_FACTORY_SYSTEM_PROMPT = SYSTEM_PROMPT
+
+def _apply_runtime_settings(updates: dict[str, str]) -> None:
+    global LLM_BASE_URL, LLM_MODEL, SEARCH_PROVIDER, TAVILY_API_KEY, FISH_MODEL, FISH_VOICE, FISH_ENABLED
+    if "LLM_BASE_URL" in updates:
+        LLM_BASE_URL = updates["LLM_BASE_URL"].rstrip("/")
+    if "LLM_MODEL" in updates:
+        LLM_MODEL = updates["LLM_MODEL"]
+    if "SEARCH_PROVIDER" in updates:
+        SEARCH_PROVIDER = updates["SEARCH_PROVIDER"].strip().lower()
+    if "TAVILY_API_KEY" in updates:
+        TAVILY_API_KEY = updates["TAVILY_API_KEY"]
+    if "FISH_MODEL" in updates:
+        FISH_MODEL = updates["FISH_MODEL"]
+    if "FISH_VOICE" in updates:
+        FISH_VOICE = updates["FISH_VOICE"]
+    if "FISH_ENABLED" in updates:
+        FISH_ENABLED = updates["FISH_ENABLED"].strip().lower() in ("1", "true", "yes", "on")
+
+def _apply_runtime_prompt(text: str) -> None:
+    global SYSTEM_PROMPT
+    SYSTEM_PROMPT = text
+
+app.include_router(
+    create_admin_router(
+        auth_dep=_auth,
+        apply_runtime_settings=_apply_runtime_settings,
+        apply_runtime_prompt=_apply_runtime_prompt,
+        get_factory_prompt=lambda: _FACTORY_SYSTEM_PROMPT,
+    )
+)
