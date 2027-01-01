@@ -172,7 +172,7 @@ def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, 
     async def get_prompts():
         data = _load_prompts(get_factory_prompt())
         runtime_text = get_runtime_prompt() if callable(get_runtime_prompt) else ""
-        data["runtime_preview"] = runtime_text[:300]
+        data["runtime_preview"] = runtime_text[:1500]
         data["runtime_len"] = len(runtime_text)
         return data
 
