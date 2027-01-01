@@ -335,11 +335,31 @@ def _apply_runtime_prompt(text: str) -> None:
     global SYSTEM_PROMPT
     SYSTEM_PROMPT = text
 
+def _load_active_prompt_on_startup() -> None:
+    from pathlib import Path
+    prompts_file = Path(__file__).resolve().parent / "prompts.json"
+    if not prompts_file.exists():
+        return
+    try:
+        import json
+        data = json.loads(prompts_file.read_text(encoding="utf-8"))
+        active = data.get("active")
+        presets = data.get("presets") or {}
+        if active in presets and isinstance(presets[active], dict):
+            text = (presets[active].get("text") or "").strip()
+            if text:
+                _apply_runtime_prompt(text)
+    except Exception as exc:
+        print(f"[prompts] startup load error: {exc!r}", flush=True)
+
+_load_active_prompt_on_startup()
+
 app.include_router(
     create_admin_router(
         auth_dep=_auth,
         apply_runtime_settings=_apply_runtime_settings,
         apply_runtime_prompt=_apply_runtime_prompt,
         get_factory_prompt=lambda: _FACTORY_SYSTEM_PROMPT,
+        get_runtime_prompt=lambda: SYSTEM_PROMPT,
     )
 )
