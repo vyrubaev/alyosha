@@ -47,6 +47,7 @@ class SpeakerDevicesPayload(BaseModel):
     devices: list[str] | None = None
     default_route: str | None = None
     listen_after_reply: bool | None = None
+    restart_bridge: bool = False
 
 
 def _read_env_map() -> dict[str, str]:
@@ -135,7 +136,7 @@ async def _ssh_speaker(env: dict[str, str], remote_cmd: str, timeout: float = 8.
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
-def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, get_factory_prompt) -> APIRouter:
+def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, get_factory_prompt, get_runtime_prompt=None) -> APIRouter:
     router = APIRouter()
 
     @router.get("/admin", response_class=HTMLResponse)
@@ -169,7 +170,11 @@ def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, 
 
     @router.get("/admin/api/prompts", dependencies=[Depends(auth_dep)])
     async def get_prompts():
-        return _load_prompts(get_factory_prompt())
+        data = _load_prompts(get_factory_prompt())
+        runtime_text = get_runtime_prompt() if callable(get_runtime_prompt) else ""
+        data["runtime_preview"] = runtime_text[:300]
+        data["runtime_len"] = len(runtime_text)
+        return data
 
     @router.post("/admin/api/prompts", dependencies=[Depends(auth_dep)])
     async def post_prompts(payload: PromptPayload):
@@ -281,6 +286,25 @@ def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, 
         )
         if rc2 != 0:
             raise HTTPException(status_code=502, detail=err2.strip() or "Не удалось записать config.json")
-        return {"status": "ok"}
+
+        restarted = False
+        restart_info = ""
+        if payload.restart_bridge:
+            restart_cmd = (
+                "if [ -x /etc/init.d/quasar-bridge ]; then /etc/init.d/quasar-bridge restart; "
+                "elif [ -x /data/opt/quasar-bridge/restart.sh ]; then /data/opt/quasar-bridge/restart.sh; "
+                "else PID=$(pidof quasar-bridge 2>/dev/null || true); "
+                "[ -n \"$PID\" ] && kill -TERM $PID || true; fi"
+            )
+            rc3, out3, err3 = await _ssh_speaker(env, restart_cmd, timeout=12.0)
+            restarted = rc3 == 0
+            restart_info = (out3 or err3).strip()
+            if not restarted:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"config.json сохранён, но рестарт моста не удался: {restart_info or 'SSH error'}",
+                )
+
+        return {"status": "ok", "restarted": restarted, "restart_info": restart_info}
 
     return router
