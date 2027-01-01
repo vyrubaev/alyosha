@@ -183,7 +183,7 @@ async def tts(request: Request):
         "format": "opus",
         "sample_rate": FISH_SAMPLE_RATE,
         "mp3_bitrate": 128,
-        "opus_bitrate": 48,
+        "opus_bitrate": 48000,
         "normalize": True,
     }
     ref_id = body.get("voice") if "voice" in body else FISH_VOICE
