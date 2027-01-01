@@ -118,20 +118,27 @@ async def _client() -> httpx.AsyncClient:
 
 
 async def _web_search(query: str) -> str:
-    if SEARCH_PROVIDER == "off":
+    provider = (SEARCH_PROVIDER or "").strip().lower()
+    if provider == "off":
         return ""
     http = await _client()
     try:
-        if SEARCH_PROVIDER == "tavily" and TAVILY_API_KEY:
+        if provider == "tavily" and TAVILY_API_KEY:
             r = await http.post(
                 "https://api.tavily.com/search",
-                json={"api_key": TAVILY_API_KEY, "query": query, "max_results": 5},
+                json={
+                    "api_key": TAVILY_API_KEY.strip(),
+                    "query": query,
+                    "max_results": 5,
+                    "topic": "news",
+                },
                 timeout=SEARCH_TIMEOUT,
             )
             r.raise_for_status()
             items = r.json().get("results") or []
             return "\n".join(
-                f"- {x.get('title','')}: {x.get('content','')[:260]}" for x in items[:5]
+                f"- {x.get('title','')} ({x.get('url','')}): {x.get('content','')[:260]}"
+                for x in items[:5]
             )
         if SEARCH_URL:
             r = await http.get(
@@ -144,7 +151,8 @@ async def _web_search(query: str) -> str:
             return "\n".join(
                 f"- {x.get('title','')}: {x.get('content','')[:260]}" for x in items[:5]
             )
-    except Exception:
+    except Exception as exc:
+        print(f"[web_search] error ({provider}): {exc!r}", flush=True)
         return ""
     return ""
 
@@ -240,11 +248,18 @@ async def chat_completions(request: Request):
     else:
         sys_parts = [SYSTEM_PROMPT, f"Текущая дата и время: {_now_str()}."]
         if _FRESH_RE.search(last_user):
-            results = await _web_search(last_user)
+            q = last_user if "202" in last_user else f"{last_user} {_now_str()[:10]}"
+            results = await _web_search(q)
             if results:
-                sys_parts.append("Результаты поиска:\n" + results)
+                sys_parts.append(
+                    "Результаты поиска (опирайся ТОЛЬКО на них, не подмешивай старые события из памяти):\n"
+                    + results
+                )
             else:
-                sys_parts.append("Поиск не вернул свежих результатов — честно скажи, что актуальных данных нет.")
+                sys_parts.append(
+                    "Поиск не вернул свежих результатов — честно скажи, что актуальных данных нет. "
+                    "Запрещено пересказывать события прошлых лет как свежие новости."
+                )
 
         convo = [{"role": "system", "content": "\n\n".join(sys_parts)}]
         convo.extend(_buffer_get(buf_key))
