@@ -57,6 +57,7 @@
     </div>
     <div class="flex">
       <button class="btn btn-sec btn-sm" id="refreshBtn" style="display:none;" onclick="loadSpeaker()">Обновить дашборд</button>
+      <span class="sub" id="modelBadge">Модель: —</span>
       <button class="btn btn-sec btn-sm" onclick="toggleTheme()" id="themeBtn">Тёмная тема</button>
     </div>
   </div>
@@ -131,7 +132,17 @@
             <div class="row" style="flex:1;"><label>Макс. токенов</label><input type="number" id="MAX_OUTPUT_TOKENS"></div>
             <div class="row" style="flex:1;"><label>Провайдер поиска</label><input id="SEARCH_PROVIDER" placeholder="tavily / off"></div>
           </div>
+          <div class="row"><label>Ключ нейросети (LLM_API_KEY)</label><input type="password" id="LLM_API_KEY" placeholder="sk-... (оставьте пустым чтобы не менять)"></div>
           <div class="row"><label>Ключ поиска Tavily API (TAVILY_API_KEY)</label><input type="password" id="TAVILY_API_KEY" placeholder="tvly-... (оставьте пустым чтобы не менять)"></div>
+          <hr style="border:0; border-top:1px solid var(--border); margin:12px 0;">
+          <div class="flex">
+            <div class="row" style="flex:1;"><label>Имя профиля LLM</label><input id="llmProfName" placeholder="DeepSeek / Groq"></div>
+            <div class="row" style="flex:1;"><label>Токен профиля (опц.)</label><input type="password" id="llmProfKey" placeholder="sk-..."></div>
+          </div>
+          <div class="flex">
+            <button class="btn btn-sec btn-sm" type="button" onclick="saveLlmProfile()">Сохранить профиль</button>
+          </div>
+          <div id="llmProfilesList" style="margin-top:8px;"></div>
         </div>
       </div>
 
@@ -151,6 +162,12 @@
             </div>
             <audio id="player" controls style="width:100%; margin-top:8px; display:none;"></audio>
           </div>
+          <div class="flex">
+            <div class="row" style="flex:1;"><label>Имя голоса</label><input id="voiceProfName" placeholder="Алёша"></div>
+            <div class="row" style="flex:1;"><label>ID голоса</label><input id="voiceProfId" placeholder="reference_id"></div>
+            <button class="btn btn-sec btn-sm" type="button" onclick="addVoicePreset()" style="margin-top:6px;">Добавить</button>
+          </div>
+          <div id="voicesList" style="margin-top:8px;"></div>
         </div>
 
         <div class="card">
@@ -416,6 +433,134 @@ async function testVoice() {
   player.style.display = "block";
   player.play();
 }
+
+
+let LLM_PROFILES = { active: "", profiles: {} };
+let VOICES_STORE = { active: "", voices: {} };
+
+function updateModelBadge() {
+  const m = document.getElementById("LLM_MODEL")?.value || "—";
+  const u = document.getElementById("LLM_BASE_URL")?.value || "";
+  const el = document.getElementById("modelBadge");
+  if (el) el.textContent = `Модель: ${m}` + (u ? ` (${u.replace(/^https?:\/\//, "")})` : "");
+}
+
+async function loadProfilesAndVoices() {
+  const k = getKey();
+  if (!k) return;
+  const r1 = await fetch("/admin/api/llm-profiles", { headers: { "Authorization": "Bearer " + k } });
+  if (r1.ok) { LLM_PROFILES = await r1.json(); renderLlmProfiles(); }
+  const r2 = await fetch("/admin/api/voices", { headers: { "Authorization": "Bearer " + k } });
+  if (r2.ok) { VOICES_STORE = await r2.json(); renderVoicesList(); }
+}
+
+function renderLlmProfiles() {
+  const box = document.getElementById("llmProfilesList");
+  if (!box) return;
+  const entries = Object.entries(LLM_PROFILES.profiles || {});
+  if (!entries.length) { box.innerHTML = '<div class="sub">Профилей LLM пока нет</div>'; return; }
+  box.innerHTML = entries.map(([id, p]) => {
+    const active = id === LLM_PROFILES.active ? " (активен)" : "";
+    return `<div class="flex" style="margin-bottom:6px; justify-content:space-between;">
+      <span class="sub"><b>${p.name || id}</b>${active} — ${p.model || ""}</span>
+      <span class="flex">
+        <button class="btn btn-sec btn-sm" type="button" onclick="activateLlmProfile('${id}')">Включить</button>
+        <button class="btn btn-danger btn-sm" type="button" onclick="deleteLlmProfile('${id}')">×</button>
+      </span>
+    </div>`;
+  }).join("");
+}
+
+async function saveLlmProfile() {
+  const name = document.getElementById("llmProfName").value.trim();
+  const base_url = document.getElementById("LLM_BASE_URL").value.trim();
+  const model = document.getElementById("LLM_MODEL").value.trim();
+  const api_key = document.getElementById("llmProfKey").value.trim();
+  if (!name || !base_url || !model) return;
+  const id = name.toLowerCase().replace(/[^a-z0-9а-яё_-]+/gi, "_").slice(0, 32) || "prof";
+  const body = { id, profile: { name, base_url, model } };
+  if (api_key) body.profile.api_key = api_key;
+  const res = await fetch("/admin/api/llm-profiles", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (res.ok) { document.getElementById("llmProfKey").value = ""; await loadProfilesAndVoices(); }
+}
+
+async function activateLlmProfile(id) {
+  const res = await fetch(`/admin/api/llm-profiles/${encodeURIComponent(id)}/activate`, {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey() }
+  });
+  if (res.ok) { await loadAll(); }
+}
+
+async function deleteLlmProfile(id) {
+  const res = await fetch(`/admin/api/llm-profiles/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "Authorization": "Bearer " + getKey() }
+  });
+  if (res.ok) { await loadProfilesAndVoices(); }
+}
+
+function renderVoicesList() {
+  const box = document.getElementById("voicesList");
+  if (!box) return;
+  const entries = Object.entries(VOICES_STORE.voices || {});
+  if (!entries.length) { box.innerHTML = '<div class="sub">Сохранённых голосов нет</div>'; return; }
+  const cur = document.getElementById("FISH_VOICE").value.trim();
+  box.innerHTML = entries.map(([id, v]) => {
+    const active = (v.voice_id && v.voice_id === cur) || id === VOICES_STORE.active ? " (активен)" : "";
+    return `<div class="flex" style="margin-bottom:6px; justify-content:space-between;">
+      <span class="sub"><b>${v.name || id}</b>${active}</span>
+      <span class="flex">
+        <button class="btn btn-sec btn-sm" type="button" onclick="activateVoicePreset('${id}')">Выбрать</button>
+        <button class="btn btn-danger btn-sm" type="button" onclick="deleteVoicePreset('${id}')">×</button>
+      </span>
+    </div>`;
+  }).join("");
+}
+
+async function addVoicePreset() {
+  const name = document.getElementById("voiceProfName").value.trim();
+  const voice_id = document.getElementById("voiceProfId").value.trim();
+  if (!name || !voice_id) return;
+  const id = name.toLowerCase().replace(/[^a-z0-9а-яё_-]+/gi, "_").slice(0, 32) || "voice";
+  const res = await fetch("/admin/api/voices", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({ id, voice: { name, voice_id } })
+  });
+  if (res.ok) {
+    document.getElementById("voiceProfName").value = "";
+    document.getElementById("voiceProfId").value = "";
+    await loadProfilesAndVoices();
+  }
+}
+
+async function activateVoicePreset(id) {
+  const res = await fetch(`/admin/api/voices/${encodeURIComponent(id)}/activate`, {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey() }
+  });
+  if (res.ok) { await loadAll(); }
+}
+
+async function deleteVoicePreset(id) {
+  const res = await fetch(`/admin/api/voices/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { "Authorization": "Bearer " + getKey() }
+  });
+  if (res.ok) { await loadProfilesAndVoices(); }
+}
+
+const _origLoadAll = loadAll;
+loadAll = async function() {
+  await _origLoadAll();
+  updateModelBadge();
+  await loadProfilesAndVoices();
+};
 
 loadAll();
 </script>

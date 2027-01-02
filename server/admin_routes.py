@@ -14,16 +14,20 @@ BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
 HTML_PATH = BASE_DIR / "admin.html"
 PROMPTS_PATH = BASE_DIR / "prompts.json"
+LLM_PROFILES_PATH = BASE_DIR / "llm_profiles.json"
+VOICES_PATH = BASE_DIR / "voices.json"
 
 ALLOWED_ENV_KEYS = {
     "LLM_BASE_URL",
     "LLM_MODEL",
+    "LLM_API_KEY",
     "MAX_OUTPUT_TOKENS",
     "SEARCH_PROVIDER",
     "TAVILY_API_KEY",
     "FISH_MODEL",
     "FISH_VOICE",
     "FISH_ENABLED",
+    "FISH_API_KEY",
     "BRIDGE_SSH_HOST",
     "BRIDGE_SSH_PORT",
     "BRIDGE_SSH_USER",
@@ -136,6 +140,58 @@ async def _ssh_speaker(env: dict[str, str], remote_cmd: str, timeout: float = 8.
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
+class LlmProfileItem(BaseModel):
+    name: str
+    base_url: str
+    model: str
+    api_key: str | None = None
+
+
+class LlmProfileUpsertPayload(BaseModel):
+    id: str
+    profile: LlmProfileItem
+
+
+class VoiceItem(BaseModel):
+    name: str
+    voice_id: str
+    model: str | None = None
+
+
+class VoiceUpsertPayload(BaseModel):
+    id: str
+    voice: VoiceItem
+
+
+def _load_json_store(path: Path, default_active: str, collection_key: str) -> dict[str, Any]:
+    if not path.exists():
+        return {"active": default_active, collection_key: {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"active": default_active, collection_key: {}}
+    if not isinstance(data, dict):
+        return {"active": default_active, collection_key: {}}
+    items = data.get(collection_key)
+    if not isinstance(items, dict):
+        items = {}
+    return {"active": str(data.get("active") or default_active), collection_key: items}
+
+
+def _save_json_store(path: Path, payload: dict[str, Any], secure: bool = False) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600 if secure else 0o644)
+    os.replace(tmp, path)
+
+
+def _sanitize_id(raw: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ_-]+", "_", (raw or "").strip()).strip("_")
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Invalid id")
+    return cleaned[:48]
+
+
 def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, get_factory_prompt, get_runtime_prompt=None) -> APIRouter:
     router = APIRouter()
 
@@ -148,9 +204,13 @@ def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, 
     @router.get("/admin/api/settings", dependencies=[Depends(auth_dep)])
     async def get_settings():
         env = _read_env_map()
-        safe = {k: env.get(k, os.getenv(k, "")) for k in ALLOWED_ENV_KEYS if k != "TAVILY_API_KEY"}
-        safe["TAVILY_API_KEY"] = ""
+        secret_keys = {"TAVILY_API_KEY", "LLM_API_KEY", "FISH_API_KEY"}
+        safe = {k: env.get(k, os.getenv(k, "")) for k in ALLOWED_ENV_KEYS if k not in secret_keys}
+        for sk in secret_keys:
+            safe[sk] = ""
         safe["has_tavily_key"] = bool(env.get("TAVILY_API_KEY") or os.getenv("TAVILY_API_KEY"))
+        safe["has_llm_key"] = bool(env.get("LLM_API_KEY") or os.getenv("LLM_API_KEY"))
+        safe["has_fish_key"] = bool(env.get("FISH_API_KEY") or os.getenv("FISH_API_KEY"))
         return {"settings": safe}
 
     @router.post("/admin/api/settings", dependencies=[Depends(auth_dep)])
@@ -159,7 +219,7 @@ def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, 
         for k, v in (payload.settings or {}).items():
             if k not in ALLOWED_ENV_KEYS:
                 continue
-            if k == "TAVILY_API_KEY" and not str(v or "").strip():
+            if k in {"TAVILY_API_KEY", "LLM_API_KEY", "FISH_API_KEY"} and not str(v or "").strip():
                 continue
             updates[k] = str(v).strip()
         _write_env_updates(updates)
@@ -306,5 +366,123 @@ def create_admin_router(auth_dep, apply_runtime_settings, apply_runtime_prompt, 
                 )
 
         return {"status": "ok", "restarted": restarted, "restart_info": restart_info}
+
+
+    @router.get("/admin/api/llm-profiles", dependencies=[Depends(auth_dep)])
+    async def get_llm_profiles():
+        store = _load_json_store(LLM_PROFILES_PATH, "", "profiles")
+        safe_profiles: dict[str, dict[str, Any]] = {}
+        for pid, prof in store["profiles"].items():
+            if not isinstance(prof, dict):
+                continue
+            safe_profiles[pid] = {
+                "name": str(prof.get("name") or pid),
+                "base_url": str(prof.get("base_url") or ""),
+                "model": str(prof.get("model") or ""),
+                "has_key": bool(prof.get("api_key")),
+            }
+        return {"active": store["active"], "profiles": safe_profiles}
+
+    @router.post("/admin/api/llm-profiles", dependencies=[Depends(auth_dep)])
+    async def upsert_llm_profile(payload: LlmProfileUpsertPayload):
+        pid = _sanitize_id(payload.id)
+        store = _load_json_store(LLM_PROFILES_PATH, "", "profiles")
+        existing = store["profiles"].get(pid) if isinstance(store["profiles"].get(pid), dict) else {}
+        new_key = (payload.profile.api_key or "").strip()
+        api_key = new_key if new_key else str(existing.get("api_key") or "")
+        store["profiles"][pid] = {
+            "name": payload.profile.name.strip() or pid,
+            "base_url": payload.profile.base_url.strip().rstrip("/"),
+            "model": payload.profile.model.strip(),
+            "api_key": api_key,
+        }
+        if not store["active"]:
+            store["active"] = pid
+        _save_json_store(LLM_PROFILES_PATH, store, secure=True)
+        return {"status": "ok", "id": pid}
+
+    @router.post("/admin/api/llm-profiles/{profile_id}/activate", dependencies=[Depends(auth_dep)])
+    async def activate_llm_profile(profile_id: str):
+        pid = _sanitize_id(profile_id)
+        store = _load_json_store(LLM_PROFILES_PATH, "", "profiles")
+        prof = store["profiles"].get(pid)
+        if not isinstance(prof, dict):
+            raise HTTPException(status_code=404, detail="Profile not found")
+        updates: dict[str, str] = {
+            "LLM_BASE_URL": str(prof.get("base_url") or "").rstrip("/"),
+            "LLM_MODEL": str(prof.get("model") or ""),
+        }
+        api_key = str(prof.get("api_key") or "").strip()
+        if api_key:
+            updates["LLM_API_KEY"] = api_key
+        _write_env_updates(updates)
+        for k, v in updates.items():
+            os.environ[k] = v
+        apply_runtime_settings(updates)
+        store["active"] = pid
+        _save_json_store(LLM_PROFILES_PATH, store, secure=True)
+        return {"status": "ok", "active": pid, "updated": sorted(updates.keys())}
+
+    @router.delete("/admin/api/llm-profiles/{profile_id}", dependencies=[Depends(auth_dep)])
+    async def delete_llm_profile(profile_id: str):
+        pid = _sanitize_id(profile_id)
+        store = _load_json_store(LLM_PROFILES_PATH, "", "profiles")
+        if pid not in store["profiles"]:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        del store["profiles"][pid]
+        if store["active"] == pid:
+            store["active"] = next(iter(store["profiles"].keys()), "")
+        _save_json_store(LLM_PROFILES_PATH, store, secure=True)
+        return {"status": "ok", "active": store["active"]}
+
+    @router.get("/admin/api/voices", dependencies=[Depends(auth_dep)])
+    async def get_voices():
+        return _load_json_store(VOICES_PATH, "", "voices")
+
+    @router.post("/admin/api/voices", dependencies=[Depends(auth_dep)])
+    async def upsert_voice(payload: VoiceUpsertPayload):
+        vid = _sanitize_id(payload.id)
+        store = _load_json_store(VOICES_PATH, "", "voices")
+        entry: dict[str, Any] = {
+            "name": payload.voice.name.strip() or vid,
+            "voice_id": payload.voice.voice_id.strip(),
+        }
+        if payload.voice.model and payload.voice.model.strip():
+            entry["model"] = payload.voice.model.strip()
+        store["voices"][vid] = entry
+        if not store["active"]:
+            store["active"] = vid
+        _save_json_store(VOICES_PATH, store, secure=False)
+        return {"status": "ok", "id": vid}
+
+    @router.post("/admin/api/voices/{voice_id}/activate", dependencies=[Depends(auth_dep)])
+    async def activate_voice(voice_id: str):
+        vid = _sanitize_id(voice_id)
+        store = _load_json_store(VOICES_PATH, "", "voices")
+        voice = store["voices"].get(vid)
+        if not isinstance(voice, dict):
+            raise HTTPException(status_code=404, detail="Voice not found")
+        updates: dict[str, str] = {"FISH_VOICE": str(voice.get("voice_id") or "")}
+        if voice.get("model"):
+            updates["FISH_MODEL"] = str(voice["model"])
+        _write_env_updates(updates)
+        for k, v in updates.items():
+            os.environ[k] = v
+        apply_runtime_settings(updates)
+        store["active"] = vid
+        _save_json_store(VOICES_PATH, store, secure=False)
+        return {"status": "ok", "active": vid, "updated": sorted(updates.keys())}
+
+    @router.delete("/admin/api/voices/{voice_id}", dependencies=[Depends(auth_dep)])
+    async def delete_voice(voice_id: str):
+        vid = _sanitize_id(voice_id)
+        store = _load_json_store(VOICES_PATH, "", "voices")
+        if vid not in store["voices"]:
+            raise HTTPException(status_code=404, detail="Voice not found")
+        del store["voices"][vid]
+        if store["active"] == vid:
+            store["active"] = next(iter(store["voices"].keys()), "")
+        _save_json_store(VOICES_PATH, store, secure=False)
+        return {"status": "ok", "active": store["active"]}
 
     return router

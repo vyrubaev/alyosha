@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Алёша — Центр управления</title>
+<style>
+  :root {
+    --bg: #f1f5f9; --card: #ffffff; --border: #cbd5e1; --text: #0f172a;
+    --muted: #64748b; --input-bg: #f8fafc; --accent: #0284c7; --accent-hover: #0369a1;
+    --sec-bg: #e2e8f0; --sec-text: #1e293b; --ok: #16a34a; --err: #dc2626;
+  }
+  [data-theme="dark"] {
+    --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #f1f5f9;
+    --muted: #94a3b8; --input-bg: #0f172a; --accent: #38bdf8; --accent-hover: #0284c7;
+    --sec-bg: #334155; --sec-text: #f8fafc; --ok: #4ade80; --err: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 18px; }
+  .wrap { max-width: 1160px; margin: 0 auto; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px; }
+  h1 { font-size: 21px; margin: 0; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .dash { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+  .stat-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .stat-val { font-size: 15.5px; font-weight: 600; }
+  .stat-sub { font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+  .bar { height: 5px; background: var(--border); border-radius: 99px; overflow: hidden; margin-top: 7px; }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; transition: width 0.3s; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 840px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px 0; border-bottom: 1px solid var(--border); padding-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+  .row { margin-bottom: 11px; }
+  label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-weight: 500; }
+  input, select, textarea { width: 100%; background: var(--input-bg); border: 1px solid var(--border); color: var(--text); padding: 8px 10px; border-radius: 8px; font-size: 13.5px; font-family: inherit; }
+  textarea { resize: vertical; min-height: 115px; line-height: 1.42; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  .btn { background: var(--accent); color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: var(--accent-hover); }
+  .btn-sec { background: var(--sec-bg); color: var(--sec-text); }
+  .btn-danger { background: #dc2626; color: #fff; }
+  .btn-sm { padding: 5px 10px; font-size: 12px; }
+  .status { margin-top: 8px; font-size: 13px; min-height: 18px; }
+  .ok { color: var(--ok); }
+  .err { color: var(--err); }
+  .flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>Алёша — Центр управления</h1>
+      <div class="sub">Сервер-мозг, второй голос Fish Audio и маршрутизация Яндекс Станции</div>
+    </div>
+    <div class="flex">
+      <button class="btn btn-sec btn-sm" id="refreshBtn" style="display:none;" onclick="loadSpeaker()">Обновить дашборд</button>
+      <button class="btn btn-sec btn-sm" onclick="toggleTheme()" id="themeBtn">Тёмная тема</button>
+    </div>
+  </div>
+
+  <div class="card" id="authCard" style="max-width:440px; margin:40px auto;">
+    <h2>Авторизация</h2>
+    <div class="row">
+      <label>Ключ доступа (CLIENT_KEY из .env)</label>
+      <div class="flex">
+        <input type="password" id="apiKey" placeholder="Введите ключ...">
+        <button class="btn" onclick="login()">Войти</button>
+      </div>
+    </div>
+    <div class="status" id="authStatus"></div>
+  </div>
+
+  <div id="mainPanel" style="display:none;">
+    <div class="dash">
+      <div class="stat">
+        <div class="stat-label">Яндекс Станция (<span id="spHost">—</span>)</div>
+        <div class="stat-val" id="spOnline">Опрос...</div>
+        <div class="stat-sub" id="spUptime">Проверка связи...</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Голосовой мост</div>
+        <div class="stat-val" id="spBridge">—</div>
+        <div class="stat-sub" id="spBridgeSub">Quasar Bridge</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Оперативная память (ОЗУ)</div>
+        <div class="stat-val" id="spMem">—</div>
+        <div class="bar"><div class="bar-fill" id="spMemBar" style="width:0%"></div></div>
+        <div class="stat-sub" id="spMemSub">—</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Внутренняя память (Флеш)</div>
+        <div class="stat-val" id="spDisk">—</div>
+        <div class="bar"><div class="bar-fill" id="spDiskBar" style="width:0%"></div></div>
+        <div class="stat-sub" id="spDiskSub">—</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div>
+        <div class="card">
+          <h2>Пресеты системного промпта</h2>
+          <div class="flex">
+            <div class="row" style="flex:1;"><label>Активный пресет</label><select id="presetSelect" onchange="onSelectPreset()"></select></div>
+            <div class="row" style="flex:1;"><label>Название пресета</label><input id="presetName" placeholder="Например: Алёша из Тбилиси"></div>
+          </div>
+          <div class="row">
+            <label>Полный текст системного промпта</label>
+            <textarea id="presetText"></textarea>
+          </div>
+          <div class="flex">
+            <button class="btn" onclick="savePreset('save')">Применить</button>
+            <button class="btn btn-sec" onclick="savePreset('create')">Как новый</button>
+            <button class="btn btn-sec" onclick="resetFactoryPrompt()">Заводской</button>
+            <button class="btn btn-danger" id="delPresetBtn" onclick="savePreset('delete')">Удалить</button>
+          </div>
+          <div class="status" id="promptStatus"></div>
+          <div class="hint" id="runtimePreview" style="margin-top:6px;"></div>
+        </div>
+
+        <div class="card">
+          <h2>Модель нейросети и поиск</h2>
+          <div class="flex">
+            <div class="row" style="flex:1;"><label>Base URL</label><input id="LLM_BASE_URL"></div>
+            <div class="row" style="flex:1;"><label>Модель (LLM_MODEL)</label><input id="LLM_MODEL"></div>
+          </div>
+          <div class="flex">
+            <div class="row" style="flex:1;"><label>Макс. токенов</label><input type="number" id="MAX_OUTPUT_TOKENS"></div>
+            <div class="row" style="flex:1;"><label>Провайдер поиска</label><input id="SEARCH_PROVIDER" placeholder="tavily / off"></div>
+          </div>
+          <div class="row"><label>Ключ поиска Tavily API (TAVILY_API_KEY)</label><input type="password" id="TAVILY_API_KEY" placeholder="tvly-... (оставьте пустым чтобы не менять)"></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <h2>Второй голос (Fish Audio TTS)</h2>
+          <div class="flex">
+            <div class="row" style="flex:1;"><label>Озвучка вторым голосом</label><select id="FISH_ENABLED"><option value="1">Включена (Fish Audio)</option><option value="0">Выключена (Алиса)</option></select></div>
+            <div class="row" style="flex:1;"><label>Модель синтеза</label><input id="FISH_MODEL" placeholder="s2-pro / s1"></div>
+          </div>
+          <div class="row"><label>ID голоса (FISH_VOICE)</label><input id="FISH_VOICE" placeholder="Пусто = голос по умолчанию"></div>
+          <div class="row">
+            <label>Проверка голоса в браузере</label>
+            <div class="flex">
+              <input id="testText" value="Вах, слушай, дорогой! Я Алёша, твой помощник из Тбилиси.">
+              <button class="btn btn-sec" onclick="testVoice()">Тест</button>
+            </div>
+            <audio id="player" controls style="width:100%; margin-top:8px; display:none;"></audio>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Маршрутизация и умный дом (на колонке)</h2>
+          <div class="flex">
+            <div class="row" style="flex:2;">
+              <label>Кто отвечает на обычные вопросы</label>
+              <select id="defaultRoute">
+                <option value="llm">Алёша отвечает на всё (Алиса — только дом и музыка)</option>
+                <option value="yandex">Алиса отвечает на всё (Алёша — по имени «Алёша»)</option>
+              </select>
+            </div>
+            <div class="row" style="flex:1;">
+              <label>Непрерывный диалог</label>
+              <select id="listenAfter">
+                <option value="true">Включён</option>
+                <option value="false">Выключен</option>
+              </select>
+            </div>
+          </div>
+          <div class="row">
+            <label>Корни слов устройств для родной Алисы (через запятую)</label>
+            <textarea id="devicesList" style="min-height:64px;"></textarea>
+          </div>
+          <div class="flex">
+            <button class="btn" onclick="saveDevices(false)">Сохранить на колонку</button>
+            <button class="btn btn-sec" onclick="toggleRawJson()">Сырой config.json</button>
+          </div>
+          <div id="rawJsonBox" style="display:none; margin-top:12px;">
+            <label>Полный JSON маршрутизации (/data/opt/quasar-bridge/config.json)</label>
+            <textarea id="rawConfigText" style="min-height:180px; font-family:monospace; font-size:12px;"></textarea>
+            <button class="btn btn-sec btn-sm" style="margin-top:6px;" onclick="saveDevices(true)">Записать сырой JSON</button>
+          </div>
+          <div class="status" id="devStatus"></div>
+        </div>
+
+        <div class="card">
+          <h2>Подключение к колонке по SSH</h2>
+          <div class="flex">
+            <div class="row" style="flex:2;"><label>IP колонки (BRIDGE_SSH_HOST)</label><input id="BRIDGE_SSH_HOST"></div>
+            <div class="row" style="flex:1;"><label>Порт</label><input id="BRIDGE_SSH_PORT"></div>
+            <div class="row" style="flex:1;"><label>Юзер</label><input id="BRIDGE_SSH_USER"></div>
+          </div>
+          <div class="row"><label>Путь к приватному ключу на сервере (BRIDGE_SSH_KEY)</label><input id="BRIDGE_SSH_KEY"></div>
+        </div>
+
+        <button class="btn" style="width:100%; padding:11px;" onclick="saveSettings()">Сохранить все настройки сервера</button>
+        <div class="status" id="saveStatus"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const KEYS = [
+  "LLM_BASE_URL","LLM_MODEL","MAX_OUTPUT_TOKENS","SEARCH_PROVIDER","TAVILY_API_KEY",
+  "FISH_MODEL","FISH_VOICE","FISH_ENABLED",
+  "BRIDGE_SSH_HOST","BRIDGE_SSH_PORT","BRIDGE_SSH_USER","BRIDGE_SSH_KEY"
+];
+let PROMPTS_DATA = { active: "default", presets: {}, factory_default: "" };
+
+function applyTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  document.getElementById("themeBtn").textContent = t === "dark" ? "Светлая тема" : "Тёмная тема";
+}
+function toggleTheme() {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  localStorage.setItem("alyosha_theme", next);
+  applyTheme(next);
+}
+applyTheme(localStorage.getItem("alyosha_theme") || "light");
+
+function getKey() { return localStorage.getItem("alyosha_key") || ""; }
+async function login() {
+  const k = document.getElementById("apiKey").value.trim();
+  if (!k) return;
+  localStorage.setItem("alyosha_key", k);
+  await loadAll();
+}
+
+function renderPresets() {
+  const sel = document.getElementById("presetSelect");
+  sel.innerHTML = "";
+  Object.entries(PROMPTS_DATA.presets || {}).forEach(([id, obj]) => {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = obj.name || id;
+    sel.appendChild(opt);
+  });
+  if (PROMPTS_DATA.active && PROMPTS_DATA.presets[PROMPTS_DATA.active]) {
+    sel.value = PROMPTS_DATA.active;
+  }
+  onSelectPreset();
+}
+
+function onSelectPreset() {
+  const id = document.getElementById("presetSelect").value;
+  const item = (PROMPTS_DATA.presets || {})[id];
+  const isDef = id === "default";
+  if (item) {
+    document.getElementById("presetName").value = item.name || "";
+    document.getElementById("presetText").value = item.text || "";
+  }
+  document.getElementById("presetName").readOnly = isDef;
+  document.getElementById("delPresetBtn").style.display = isDef ? "none" : "inline-block";
+}
+
+function resetFactoryPrompt() {
+  if (PROMPTS_DATA.factory_default) {
+    document.getElementById("presetText").value = PROMPTS_DATA.factory_default;
+  }
+}
+
+async function savePreset(action) {
+  const st = document.getElementById("promptStatus");
+  st.textContent = "Обновляю пресет...";
+  const id = document.getElementById("presetSelect").value;
+  const res = await fetch("/admin/api/prompts", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action, id,
+      name: document.getElementById("presetName").value,
+      text: document.getElementById("presetText").value
+    })
+  });
+  if (res.ok) {
+    PROMPTS_DATA = await res.json();
+    renderPresets();
+    st.innerHTML = '<span class="ok">Промпт применён</span>';
+  } else {
+    const err = await res.json().catch(() => ({}));
+    st.innerHTML = '<span class="err">Ошибка: ' + (err.detail || "сбой") + '</span>';
+  }
+}
+
+async function loadAll() {
+  const k = getKey();
+  if (!k) return;
+  document.getElementById("apiKey").value = k;
+  const res = await fetch("/admin/api/settings", { headers: { "Authorization": "Bearer " + k } });
+  if (!res.ok) {
+    document.getElementById("authStatus").innerHTML = '<span class="err">Неверный ключ доступа</span>';
+    return;
+  }
+  const data = await res.json();
+  const s = data.settings || {};
+  KEYS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && s[id] !== undefined && id !== "TAVILY_API_KEY") el.value = s[id];
+  });
+
+  const pr = await fetch("/admin/api/prompts", { headers: { "Authorization": "Bearer " + k } });
+  if (pr.ok) {
+    PROMPTS_DATA = await pr.json();
+    renderPresets();
+  }
+
+  document.getElementById("authCard").style.display = "none";
+  document.getElementById("mainPanel").style.display = "block";
+  document.getElementById("refreshBtn").style.display = "inline-block";
+  loadSpeaker();
+}
+
+async function loadSpeaker() {
+  document.getElementById("spOnline").textContent = "Опрос...";
+  const res = await fetch("/admin/api/speaker", { headers: { "Authorization": "Bearer " + getKey() } });
+  if (!res.ok) return;
+  const d = await res.json();
+  document.getElementById("spHost").textContent = d.host || "—";
+  if (!d.online) {
+    document.getElementById("spOnline").innerHTML = '<span class="err">Нет связи (' + (d.error || "ошибка") + ')</span>';
+    return;
+  }
+  document.getElementById("spOnline").innerHTML = '<span class="ok">В сети</span>';
+  document.getElementById("spUptime").textContent = d.uptime || "Подключена по SSH";
+  document.getElementById("spBridge").textContent = d.bridge_status || "Запущен";
+  if (d.mem && typeof d.mem === "object") {
+    const pct = Math.min(100, Math.round((d.mem.used / Math.max(1, d.mem.total)) * 100));
+    document.getElementById("spMem").textContent = "Доступно " + (d.mem.avail ?? d.mem.free ?? 0) + " МБ";
+    document.getElementById("spMemBar").style.width = pct + "%";
+    document.getElementById("spMemSub").textContent = "Занято " + d.mem.used + " из " + d.mem.total + " МБ";
+  }
+  if (d.disk && typeof d.disk === "object") {
+    document.getElementById("spDisk").textContent = "Свободно " + d.disk.free;
+    document.getElementById("spDiskBar").style.width = d.disk.pct + "%";
+    document.getElementById("spDiskSub").textContent = "Занято " + d.disk.used + " из " + d.disk.total + " (" + d.disk.pct + "%)";
+  }
+  if (d.default_route) document.getElementById("defaultRoute").value = d.default_route;
+  document.getElementById("listenAfter").value = d.listen_after_reply === false ? "false" : "true";
+  if (Array.isArray(d.devices)) document.getElementById("devicesList").value = d.devices.join(", ");
+  if (d.raw_config) document.getElementById("rawConfigText").value = d.raw_config;
+}
+
+async function saveSettings() {
+  const st = document.getElementById("saveStatus");
+  st.textContent = "Сохраняю...";
+  const payload = {};
+  KEYS.forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (id === "TAVILY_API_KEY" && !el.value.trim()) return;
+    payload[id] = el.value;
+  });
+  const res = await fetch("/admin/api/settings", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({ settings: payload })
+  });
+  if (res.ok) {
+    st.innerHTML = '<span class="ok">Настройки сохранены и применены</span>';
+    loadSpeaker();
+  } else {
+    const err = await res.json().catch(() => ({}));
+    st.innerHTML = '<span class="err">Ошибка: ' + (err.detail || "не удалось сохранить") + '</span>';
+  }
+}
+
+function toggleRawJson() {
+  const box = document.getElementById("rawJsonBox");
+  box.style.display = box.style.display === "none" ? "block" : "none";
+}
+
+async function saveDevices(isRaw) {
+  const st = document.getElementById("devStatus");
+  st.textContent = "Обновляю колонку...";
+  const payload = isRaw ? {
+    raw_config: document.getElementById("rawConfigText").value
+  } : {
+    devices: document.getElementById("devicesList").value.split(",").map(s => s.trim()).filter(Boolean),
+    default_route: document.getElementById("defaultRoute").value,
+    listen_after_reply: document.getElementById("listenAfter").value === "true"
+  };
+  const res = await fetch("/admin/api/speaker/devices", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (res.ok) {
+    st.innerHTML = '<span class="ok">Конфиг обновлён на колонке</span>';
+    loadSpeaker();
+  } else {
+    const err = await res.json().catch(() => ({}));
+    st.innerHTML = '<span class="err">Ошибка: ' + (err.detail || "сбой") + '</span>';
+  }
+}
+
+async function testVoice() {
+  const txt = document.getElementById("testText").value.trim();
+  if (!txt) return;
+  const res = await fetch("/tts", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + getKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: txt,
+      voice: document.getElementById("FISH_VOICE").value.trim(),
+      model: document.getElementById("FISH_MODEL").value.trim()
+    })
+  });
+  if (!res.ok) { alert("Ошибка синтеза голоса"); return; }
+  const player = document.getElementById("player");
+  player.src = URL.createObjectURL(await res.blob());
+  player.style.display = "block";
+  player.play();
+}
+
+loadAll();
+</script>
+</body>
+</html>
